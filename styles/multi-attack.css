@@ -435,3 +435,9 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
 }
 .multi-attack-dialog .mam-feature-conc label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .multi-attack-dialog .mam-feature-conc input[type="checkbox"] { margin: 0; inline-size: 16px; block-size: 16px; }
+.message .mam-features-wrap .mam-feature-info {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-12);
+  cursor: help;
+}
+.message .mam-features-wrap .mam-feature.refunded .mam-feature-info { opacity: 0.55; }

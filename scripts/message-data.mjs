@@ -870,35 +870,31 @@ export function createMessageDataClass() {
       // Attached features (Action Surge, Sneak Attack...).
       context.featuresLabel = loc("MULTIATTACK.Card.FeaturesCount", { n: this.features.length });
       if ( !isPrivate ) context.features = this.features.map((feature, index) => {
+        // Everything about the feature goes in one info tooltip, to keep the row tidy.
         const lines = [];
-        if ( feature.limited ) lines.push(loc(feature.refunded ? "MULTIATTACK.Card.FeatureRefunded"
-          : "MULTIATTACK.Card.FeatureSpent", { n: feature.uses }));
-        // Spells: how they were paid for.
-        let cast = "";
+        if ( feature.limited ) lines.push(loc(feature.refunded ? "MULTIATTACK.Card.Info.Refunded"
+          : "MULTIATTACK.Card.Info.Spent", { n: feature.uses }));
         if ( feature.slot ) {
           const spellLevel = fromUuidSync(feature.uuid, { strict: false })?.system?.level ?? 0;
-          const level = spellLevel + (feature.scaling ?? 0);
-          if ( feature.slot === "free" ) lines.push(loc("MULTIATTACK.Card.CastFree"));
-          else if ( feature.slot === "none" ) lines.push(loc("MULTIATTACK.Card.CastActive"));
-          else {
-            lines.push(loc("MULTIATTACK.Card.CastSlot", { level }));
-            cast = `L${level}`;
-          }
-          if ( feature.startConcentration && !feature.refunded ) lines.push(loc("MULTIATTACK.Card.Concentration"));
+          if ( feature.slot === "free" ) lines.push(loc("MULTIATTACK.Card.Info.Free"));
+          else if ( feature.slot === "none" ) lines.push(loc("MULTIATTACK.Card.Info.NoSlot"));
+          else lines.push(loc("MULTIATTACK.Card.Info.CastLevel", { level: spellLevel + (feature.scaling ?? 0) }));
+          if ( feature.startConcentration && !feature.refunded ) lines.push(loc("MULTIATTACK.Card.Info.Concentration"));
         }
         const attacks = this.rows.map((row, i) => (row.riders ?? []).some(r => r.feature === index) ? i + 1 : null)
           .filter(n => n !== null);
+        if ( attacks.length ) lines.push(loc("MULTIATTACK.Card.Info.Attacks", {
+          attacks: attacks.map(n => `#${n}`).join(", ")
+        }));
         return {
           ...feature,
           index,
-          attacks: attacks.length ? attacks.map(n => `#${n}`).join(", ") : "",
-          attacksLabel: attacks.length ? loc("MULTIATTACK.Card.AddedTo", { attacks: attacks.join(", ") }) : "",
+          info: lines.map(l => foundry.utils.escapeHTML(l)).join("<br>"),
+          infoLabel: lines.join(". "),
           tooltipHtml: `<section class="loading" data-uuid="${foundry.utils.escapeHTML(feature.uuid)}">`
             + '<i class="fas fa-spinner fa-spin-pulse" inert></i></section>',
           canRefund: canEdit && feature.limited && (feature.uses > 0),
-          refundLabel: loc(feature.refunded ? "MULTIATTACK.Card.Respend" : "MULTIATTACK.Card.Refund"),
-          status: lines.join(". "),
-          cast
+          refundLabel: loc(feature.refunded ? "MULTIATTACK.Card.Respend" : "MULTIATTACK.Card.Refund")
         };
       });
 
