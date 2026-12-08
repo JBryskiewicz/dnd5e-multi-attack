@@ -413,15 +413,16 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
 /* -------------------------------------------- */
 
 /**
- * Does using this activity normally consume something worth tracking?
+ * Does using this activity consume something (a spell slot, uses, charges, ammunition...)? Then the native usage
+ * runs first. Only what the activity itself consumes counts: a weapon's charges spent by its other activities
+ * (Undulating Blade's spells) don't make its attacks limited.
  * @param {Item5e} item
  * @param {Activity} activity
  * @returns {boolean}
  */
 function isLimited(item, activity) {
-  if ( (item.type === "spell") && (item.system.level > 0) ) return true;
-  if ( activity.consumption?.targets?.length ) return true;
-  if ( item.system.uses?.max ) return true;
-  if ( item.hasRecharge ) return true;
+  if ( activity.requiresSpellSlot && activity.consumption?.spellSlot && (item.system.level > 0) ) return true;
+  if ( activity.consumption?.targets?.some(t => !t.hasZeroCost?.()) ) return true;
+  if ( activity.uses?.max ) return true;
   return false;
 }
