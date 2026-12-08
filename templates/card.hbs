@@ -70,9 +70,13 @@
 
         <div class="mam-cell mam-damage">
             {{#if damage}}
-            <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}}" {{ disabled damage.isPrivate }}>
+            <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}} {{#if riders}}mam-has-riders{{/if}}"
+                    {{ disabled damage.isPrivate }} {{#if riders}}data-tooltip="{{ riders.tooltip }}"{{/if}}>
                 {{#if damage.critical}}
                 <span class="icons"><i class="fa-solid fa-burst" inert></i></span>
+                {{/if}}
+                {{#if riders}}
+                <span class="mam-rider-mark"><i class="fa-solid fa-circle-plus" inert></i></span>
                 {{/if}}
                 <span class="result">
                     <strong class="total">{{ damage.total }}</strong>
@@ -154,6 +158,9 @@
                             <span class="mam-feature-name">{{ name }}</span>
                         </a>
                         <span class="mam-feature-end">
+                            {{#if attacks}}
+                            <span class="mam-feature-attacks" data-tooltip="{{ attacksLabel }}">{{ attacks }}</span>
+                            {{/if}}
                             {{#if limited}}
                             <span class="mam-feature-uses" data-tooltip="{{ status }}">×{{ uses }}</span>
                             {{/if}}

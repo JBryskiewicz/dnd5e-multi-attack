@@ -1,6 +1,7 @@
 import { MODULE_ID, TEMPLATES, loc } from "./constants.mjs";
 import { preserveDice, setAdvantageMode, showDice, withoutAutoAnimations } from "./roll-utils.mjs";
-import { refundDeltas, spendFeature } from "./features.mjs";
+import { damageActivity, refundDeltas, riderLimit, spendFeature } from "./features.mjs";
+import { submenuContextMenuClass } from "./context-menu.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -22,6 +23,14 @@ export function createMessageDataClass() {
    * @property {"hit"|"miss"|null} hit  Manual hit/miss override.
    * @property {number|null} target     Index into `targets` this attack is aimed at.
    * @property {boolean} voided         The attack was taken back (e.g. its feature was refunded): no hit, no damage.
+   * @property {MultiAttackRider[]} riders  Extra damage from attached features added to this attack.
+   */
+
+  /**
+   * @typedef MultiAttackRider
+   * @property {number} feature         Index into `features`.
+   * @property {number[]} damage        Indices of the normal damage rolls.
+   * @property {number[]} critDamage    Indices of the critical damage rolls.
    */
 
   class MultiAttackMessageData extends RollMessageData {
@@ -51,7 +60,12 @@ export function createMessageDataClass() {
           critical: new StringField({ choices: ["crit", "normal"], blank: false, initial: null, nullable: true }),
           hit: new StringField({ choices: ["hit", "miss"], blank: false, initial: null, nullable: true }),
           target: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
-          voided: new BooleanField({ initial: false })
+          voided: new BooleanField({ initial: false }),
+          riders: new ArrayField(new SchemaField({
+            feature: new NumberField({ integer: true, min: 0, nullable: false, required: true }),
+            damage: indices(),
+            critDamage: indices()
+          }))
         })),
         features: new ArrayField(new SchemaField({
           uuid: new StringField({ blank: false, required: true }),
@@ -61,7 +75,8 @@ export function createMessageDataClass() {
           limited: new BooleanField(),
           uses: new NumberField({ integer: true, min: 0, initial: 0 }),
           deltas: new ObjectField(),
-          refunded: new BooleanField()
+          refunded: new BooleanField(),
+          riderMode: new StringField({ choices: ["once", "uses", "every"], blank: false, initial: null, nullable: true })
         })),
         applied: new ArrayField(new SchemaField({
           id: new StringField({ blank: false, required: true }),
@@ -173,11 +188,58 @@ export function createMessageDataClass() {
      * @param {Roll[]} [rolls]
      * @returns {DamageRoll[]}
      */
-    getDamageRolls(row, rolls=this.parent.rolls) {
+    getDamageRolls(row, rolls=this.parent.rolls, { riders=true }={}) {
       const crit = this.isRowCritical(row, rolls);
-      let indices = crit ? row.critDamage : row.damage;
-      if ( !indices?.length ) indices = crit ? row.damage : row.critDamage; // Fallback while not rolled.
-      return (indices ?? []).map(i => rolls[i]).filter(r => r);
+      const pick = source => {
+        let indices = crit ? source.critDamage : source.damage;
+        if ( !indices?.length ) indices = crit ? source.damage : source.critDamage; // Fallback while not rolled.
+        return (indices ?? []).map(i => rolls[i]).filter(r => r);
+      };
+      const result = pick(row);
+      if ( riders ) for ( const rider of this.getActiveRiders(row) ) result.push(...pick(rider));
+      return result;
+    }
+
+    /**
+     * Riders of a row whose feature still counts (not refunded).
+     * @param {MultiAttackRow} row
+     * @returns {MultiAttackRider[]}
+     */
+    getActiveRiders(row) {
+      return (row.riders ?? []).filter(r => this.features[r.feature] && !this.features[r.feature].refunded);
+    }
+
+    /**
+     * On how many attacks a feature's damage was added.
+     * @param {number} feature
+     * @returns {number}
+     */
+    getRiderCount(feature) {
+      return this.rows.filter(row => row.riders?.some(r => r.feature === feature)).length;
+    }
+
+    /**
+     * On how many attacks a feature's damage may be added.
+     * @param {number} feature
+     * @returns {number}
+     */
+    getRiderLimit(feature) {
+      const f = this.features[feature];
+      if ( !f ) return 0;
+      // Cards rolled before rider modes existed: derive the default.
+      const riderMode = f.riderMode ?? (f.limited ? "uses" : "once");
+      return riderLimit({ riderMode, uses: f.uses });
+    }
+
+    /**
+     * Attached features that can add damage to an attack, with their index.
+     * @returns {{ index: number, name: string }[]}
+     */
+    getRiderFeatures() {
+      return this.features.map((f, index) => ({ f, index })).filter(({ f }) => {
+        const item = fromUuidSync(f.uuid, { strict: false });
+        return !!damageActivity(item);
+      }).map(({ f, index }) => ({ index, name: f.name }));
     }
 
     /**
@@ -432,8 +494,42 @@ export function createMessageDataClass() {
      */
     async #ensureDamage(rows, rolls) {
       let activity;
+      const riderActivities = new Map();
       for ( const row of rows ) {
+        // Riders: roll the version needed (normal / critical), keeping the dice already rolled for the other one.
         const crit = this.isRowCritical(row, rolls);
+        for ( const rider of row.riders ?? [] ) {
+          const key = crit ? "critDamage" : "damage";
+          const other = crit ? "damage" : "critDamage";
+          if ( rider[key]?.length ) continue;
+          if ( !riderActivities.has(rider.feature) ) {
+            const feature = this.features[rider.feature];
+            const item = feature ? await fromUuid(feature.uuid) : null;
+            riderActivities.set(rider.feature, damageActivity(item));
+          }
+          const riderActivity = riderActivities.get(rider.feature);
+          if ( !riderActivity ) {
+            ui.notifications.warn(loc("MULTIATTACK.Features.Missing", { name: this.features[rider.feature]?.name ?? "" }));
+            continue;
+          }
+          const created = await withoutAutoAnimations(riderActivity, () => riderActivity.rollDamage({
+            isCritical: crit
+          }, { configure: false }, { create: false }));
+          if ( !created?.length ) continue;
+          const previous = (rider[other] ?? []).map(i => rolls[i]);
+          // Riders with a choice of types (Sneak Attack: "same as the weapon") would get the first one (acid) without
+          // the dialog: use the type of the attack's own damage, or the one chosen before for the other version.
+          const weaponType = rolls[row.damage?.[0] ?? row.critDamage?.[0]]?.options.type;
+          created.forEach((roll, i) => {
+            preserveDice(previous[i], roll);
+            const types = Array.from(roll.options.types ?? []);
+            if ( types.length < 2 ) return;
+            const wanted = previous[i]?.options.type ?? weaponType;
+            if ( wanted && types.includes(wanted) ) roll.options.type = wanted;
+          });
+          rider[key] = created.map(roll => rolls.push(roll) - 1);
+        }
+
         const key = crit ? "critDamage" : "damage";
         const other = crit ? "damage" : "critDamage";
         if ( row[key]?.length || !row[other]?.length ) continue;
@@ -542,6 +638,37 @@ export function createMessageDataClass() {
       }
       return this.modify(async rows => {
         if ( rows[index] ) rows[index].voided = !!voided;
+      });
+    }
+
+    /**
+     * Add an attached feature's damage (Sneak Attack, Divine Smite...) to an attack.
+     * @param {number} index    Row.
+     * @param {number} feature  Index into `features`.
+     */
+    async addRider(index, feature) {
+      const row = this.rows[index];
+      if ( !row || !this.features[feature] || row.riders?.some(r => r.feature === feature) ) return;
+      if ( row.voided || this.getRowApplication(index) || !this.evaluateRow(row).hit ) return;
+      if ( this.getRiderCount(feature) >= this.getRiderLimit(feature) ) {
+        ui.notifications.warn(loc("MULTIATTACK.Warning.RiderLimit", { name: this.features[feature].name }));
+        return;
+      }
+      return this.modify(async rows => {
+        rows[index].riders ??= [];
+        rows[index].riders.push({ feature, damage: [], critDamage: [] });
+      });
+    }
+
+    /**
+     * Remove a feature's damage from an attack.
+     * @param {number} index    Row.
+     * @param {number} feature  Index into `features`.
+     */
+    async removeRider(index, feature) {
+      if ( this.getRowApplication(index) ) return;
+      return this.modify(async rows => {
+        if ( rows[index] ) rows[index].riders = (rows[index].riders ?? []).filter(r => r.feature !== feature);
       });
     }
 
@@ -680,7 +807,8 @@ export function createMessageDataClass() {
           attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState }) : "",
           advantage: advantageMode === ADV.ADVANTAGE ? "advantage" : advantageMode === ADV.DISADVANTAGE ? "disadvantage" : "",
           critical,
-          damage: damageRolls.length ? this.#prepareDamage(damageRolls, { isPrivate, critical }) : null
+          damage: damageRolls.length ? this.#prepareDamage(damageRolls, { isPrivate, critical }) : null,
+          riders: isPrivate ? null : this.#prepareRiders(row)
         };
       }));
 
@@ -729,9 +857,13 @@ export function createMessageDataClass() {
         const lines = [];
         if ( feature.limited ) lines.push(loc(feature.refunded ? "MULTIATTACK.Card.FeatureRefunded"
           : "MULTIATTACK.Card.FeatureSpent", { n: feature.uses }));
+        const attacks = this.rows.map((row, i) => (row.riders ?? []).some(r => r.feature === index) ? i + 1 : null)
+          .filter(n => n !== null);
         return {
           ...feature,
           index,
+          attacks: attacks.length ? attacks.map(n => `#${n}`).join(", ") : "",
+          attacksLabel: attacks.length ? loc("MULTIATTACK.Card.AddedTo", { attacks: attacks.join(", ") }) : "",
           tooltipHtml: `<section class="loading" data-uuid="${foundry.utils.escapeHTML(feature.uuid)}">`
             + '<i class="fas fa-spinner fa-spin-pulse" inert></i></section>',
           canRefund: canEdit && feature.limited && (feature.uses > 0),
@@ -766,6 +898,24 @@ export function createMessageDataClass() {
     }
 
     /**
+     * Rider marker of a row: names and damage of the features added to it.
+     * @param {MultiAttackRow} row
+     * @returns {{ tooltip: string }|null}
+     */
+    #prepareRiders(row) {
+      const riders = this.getActiveRiders(row);
+      if ( !riders.length ) return null;
+      const crit = this.isRowCritical(row);
+      const lines = riders.map(rider => {
+        const rolls = this.getDamageRolls({ ...row, damage: [], critDamage: [], riders: [rider] });
+        const total = rolls.reduce((t, r) => t + Math.max(0, r.total), 0);
+        const name = foundry.utils.escapeHTML(this.features[rider.feature].name ?? "");
+        return `${name} +${total}`;
+      });
+      return { tooltip: [loc(crit ? "MULTIATTACK.Card.RidersCrit" : "MULTIATTACK.Card.Riders"), ...lines].join("<br>") };
+    }
+
+    /**
      * Prepare the compact damage button & breakdown context for a row.
      * @param {DamageRoll[]} damageRolls
      * @param {object} options
@@ -793,76 +943,124 @@ export function createMessageDataClass() {
     _onRender(element, options={}) {
       super._onRender(element, options);
       if ( !this.parent.isContentVisible ) return;
-      const ContextMenu = dnd5e.applications.ContextMenu5e ?? foundry.applications.ux.ContextMenu;
+      const ContextMenu = submenuContextMenuClass();
       new ContextMenu(element, ".mam-row[data-row]", this.#getRowContextOptions(), { jQuery: false });
     }
 
     /**
-     * Context menu entries for a single attack row.
-     * @returns {ContextMenuEntry[]}
+     * Context menu entries for a single attack row. Choices between several options are categories with a submenu.
+     * @returns {object[]}
      */
     #getRowContextOptions() {
       const ADV = CONFIG.Dice.D20Roll.ADV_MODE;
       const message = this.parent;
       const sys = () => message.system;
       const rowOf = target => Number(target.closest("[data-row]")?.dataset.row);
+      const rowAt = target => sys().rows[rowOf(target)];
       const editable = () => message.isOwner;
       const hasDamage = target => {
-        const row = sys().rows[rowOf(target)];
+        const row = rowAt(target);
         return !!row && (sys().getDamageRolls(row).length > 0);
       };
       const applicationOf = target => sys().getRowApplication(rowOf(target));
       const isHit = target => {
-        const row = sys().rows[rowOf(target)];
+        const row = rowAt(target);
         return !!row && sys().evaluateRow(row).hit;
       };
-      // Rolls (advantage, critical): the player who rolled the card and GMs. Outcomes (hit / miss, target,
-      // damage application, undo): GMs only.
+      // Rolls (advantage, critical, extra damage): the player who rolled the card and GMs. Outcomes (hit / miss,
+      // target, damage application, undo): GMs only.
       const manager = () => game.user.isGM;
-      const isVoided = target => !!sys().rows[rowOf(target)]?.voided;
+      const isVoided = target => !!rowAt(target)?.voided;
       const active = target => !isVoided(target);
       const canCrit = target => hasDamage(target) && !applicationOf(target) && isHit(target);
       const canApply = target => manager() && canCrit(target);
-      const apply = multiplier => ({
-        visible: canApply, onClick: (e, t) => sys().applyRowDamage(rowOf(t), multiplier)
-      });
+      const modeOf = target => sys().getAttackRoll(rowAt(target))?.options.advantageMode ?? ADV.NORMAL;
+
       const entries = [
-        { label: "MULTIATTACK.Context.Advantage", icon: "fa-solid fa-angles-up", group: "roll",
-          visible: t => editable() && active(t), onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.ADVANTAGE) },
-        { label: "MULTIATTACK.Context.Normal", icon: "fa-solid fa-dice-d20", group: "roll",
-          visible: t => editable() && active(t), onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.NORMAL) },
-        { label: "MULTIATTACK.Context.Disadvantage", icon: "fa-solid fa-angles-down", group: "roll",
+        // Roll mode: Advantage / Normal / Disadvantage.
+        { label: "MULTIATTACK.Context.RollMode", icon: "fa-solid fa-dice-d20", group: "roll",
           visible: t => editable() && active(t),
-          onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.DISADVANTAGE) },
+          submenu: t => [
+            ["MULTIATTACK.Context.Advantage", "fa-solid fa-angles-up", ADV.ADVANTAGE],
+            ["MULTIATTACK.Context.Normal", "fa-solid fa-dice-d20", ADV.NORMAL],
+            ["MULTIATTACK.Context.Disadvantage", "fa-solid fa-angles-down", ADV.DISADVANTAGE]
+          ].map(([label, icon, mode]) => ({
+            label, icon, checked: modeOf(t) === mode,
+            onClick: (e, target) => sys().setAdvantage([rowOf(target)], mode)
+          })) },
         { label: "MULTIATTACK.Context.ToggleCritical", icon: "fa-solid fa-bolt", group: "roll",
           visible: t => editable() && canCrit(t), onClick: (e, t) => sys().toggleCritical(rowOf(t)) },
-        { label: "MULTIATTACK.Context.MarkHit", icon: "fa-solid fa-check", group: "hit",
-          visible: t => manager() && active(t), onClick: (e, t) => sys().setHit(rowOf(t), "hit") },
+
+        // Hit / miss: a toggle. Toggling back to the rolled result clears the manual override.
         { label: "MULTIATTACK.Context.MarkMiss", icon: "fa-solid fa-xmark", group: "hit",
-          visible: t => manager() && active(t), onClick: (e, t) => sys().setHit(rowOf(t), "miss") },
-        { label: "MULTIATTACK.Context.MarkAuto", icon: "fa-solid fa-wand-magic-sparkles", group: "hit",
-          visible: t => manager() && active(t) && !!sys().rows[rowOf(t)]?.hit,
-          onClick: (e, t) => sys().setHit(rowOf(t), null) },
+          visible: t => manager() && active(t) && isHit(t), onClick: (e, t) => sys().setHit(rowOf(t)) },
+        { label: "MULTIATTACK.Context.MarkHit", icon: "fa-solid fa-check", group: "hit",
+          visible: t => manager() && active(t) && !isHit(t), onClick: (e, t) => sys().setHit(rowOf(t)) }
+      ];
+
+      // Target: only with several targets.
+      if ( this.targets.length > 1 ) entries.push({
+        label: "MULTIATTACK.Context.TargetMenu", icon: "fa-solid fa-bullseye", group: "hit",
+        visible: t => manager() && active(t),
+        submenu: t => this.targets.map((target, i) => ({
+          label: target.name, icon: "fa-solid fa-bullseye", checked: rowAt(t)?.target === i,
+          onClick: (e, target) => sys().setTarget(rowOf(target), i)
+        }))
+      });
+
+      // Extra damage from attached features (Sneak Attack, Divine Smite...): one entry, or a submenu for several.
+      const hasRider = (t, f) => !!rowAt(t)?.riders?.some(r => r.feature === f);
+      const riderEditable = t => editable() && active(t) && !applicationOf(t);
+      const canAddRider = (t, f) => riderEditable(t) && isHit(t) && !sys().features[f]?.refunded;
+      const limitReached = f => sys().getRiderCount(f) >= sys().getRiderLimit(f);
+      const countLabel = f => {
+        const limit = sys().getRiderLimit(f);
+        return Number.isFinite(limit) ? ` (${sys().getRiderCount(f)}/${limit})` : "";
+      };
+      const toggleRider = (t, f) => (hasRider(t, f) ? sys().removeRider(rowOf(t), f) : sys().addRider(rowOf(t), f));
+      const riders = this.getRiderFeatures();
+      if ( riders.length === 1 ) {
+        const { index: f, name } = riders[0];
+        entries.push({
+          label: loc("MULTIATTACK.Context.AddRider", { name }), icon: "fa-solid fa-circle-plus", group: "riders",
+          visible: t => canAddRider(t, f) && !hasRider(t, f) && !limitReached(f),
+          onClick: (e, t) => sys().addRider(rowOf(t), f)
+        }, {
+          label: loc("MULTIATTACK.Context.RemoveRider", { name }), icon: "fa-solid fa-circle-minus", group: "riders",
+          visible: t => riderEditable(t) && hasRider(t, f), onClick: (e, t) => sys().removeRider(rowOf(t), f)
+        });
+      } else if ( riders.length > 1 ) entries.push({
+        label: "MULTIATTACK.Context.ExtraDamage", icon: "fa-solid fa-circle-plus", group: "riders",
+        visible: riderEditable,
+        submenu: t => riders.map(({ index: f, name }) => ({
+          label: `${name}${countLabel(f)}`, icon: "fa-regular fa-square", checked: hasRider(t, f),
+          visible: hasRider(t, f) || canAddRider(t, f),
+          disabled: !hasRider(t, f) && limitReached(f),
+          onClick: (e, target) => toggleRider(target, f)
+        }))
+      });
+
+      // Cancel / restore the attack.
+      entries.push(
         { label: "MULTIATTACK.Context.Void", icon: "fa-solid fa-ban", group: "void",
           visible: t => editable() && active(t) && (applicationOf(t)?.source !== "tray")
             && (!applicationOf(t) || manager()),
           onClick: (e, t) => sys().setVoided(rowOf(t), true) },
         { label: "MULTIATTACK.Context.Restore", icon: "fa-solid fa-rotate-left", group: "void",
-          visible: t => editable() && isVoided(t), onClick: (e, t) => sys().setVoided(rowOf(t), false) }
-      ];
-      if ( this.targets.length > 1 ) this.targets.forEach((target, i) => entries.push({
-        label: loc("MULTIATTACK.Context.Target", { name: target.name }), icon: "fa-solid fa-bullseye", group: "target",
-        visible: t => manager() && active(t) && (sys().rows[rowOf(t)]?.target !== i),
-        onClick: (e, t) => sys().setTarget(rowOf(t), i)
-      }));
-      entries.push(
-        { label: "MULTIATTACK.Context.Apply", icon: "fa-solid fa-burst", group: "apply", ...apply(1) },
-        { label: "MULTIATTACK.Context.ApplyHalf", icon: "fa-solid fa-circle-half-stroke", group: "apply",
-          ...apply(0.5) },
-        { label: "MULTIATTACK.Context.ApplyDouble", icon: "fa-solid fa-explosion", group: "apply", ...apply(2) },
-        { label: "MULTIATTACK.Context.ApplyHealing", icon: "fa-solid fa-heart", group: "apply", ...apply(-1) },
-        { label: "MULTIATTACK.Context.ApplyHalfHealing", icon: "fa-solid fa-heart-half-stroke", group: "apply",
-          ...apply(-0.5) },
+          visible: t => editable() && isVoided(t), onClick: (e, t) => sys().setVoided(rowOf(t), false) },
+
+        // Damage application.
+        { label: "MULTIATTACK.Context.ApplyMenu", icon: "fa-solid fa-burst", group: "apply",
+          visible: canApply,
+          submenu: () => [
+            ["MULTIATTACK.Context.Apply", "fa-solid fa-burst", 1],
+            ["MULTIATTACK.Context.ApplyHalf", "fa-solid fa-circle-half-stroke", 0.5],
+            ["MULTIATTACK.Context.ApplyDouble", "fa-solid fa-explosion", 2],
+            ["MULTIATTACK.Context.ApplyHealing", "fa-solid fa-heart", -1],
+            ["MULTIATTACK.Context.ApplyHalfHealing", "fa-solid fa-heart-half-stroke", -0.5]
+          ].map(([label, icon, multiplier]) => ({
+            label, icon, onClick: (e, target) => sys().applyRowDamage(rowOf(target), multiplier)
+          })) },
         { label: "MULTIATTACK.Context.Undo", icon: "fa-solid fa-rotate-left", group: "apply",
           visible: t => manager() && (applicationOf(t)?.source === "row"),
           onClick: (e, t) => sys().undoApplication(applicationOf(t)?.id) },

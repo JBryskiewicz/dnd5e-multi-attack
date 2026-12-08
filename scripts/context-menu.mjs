@@ -1,0 +1,172 @@
+/**
+ * dnd5e's context menu with one level of submenus.
+ *
+ * An entry with a `submenu` function becomes a category: hovering (or clicking) it opens a small menu beside it.
+ *
+ * @typedef SubmenuEntry
+ * @property {string} label           Localized or localizable label.
+ * @property {string} [icon]          Font Awesome classes.
+ * @property {boolean} [checked]      Show a check mark instead of the icon (current choice).
+ * @property {boolean} [visible=true]
+ * @property {boolean} [disabled=false]  Shown but not clickable (e.g. a limit was reached).
+ * @property {(event: PointerEvent, target: HTMLElement) => unknown} onClick
+ *
+ * Category entries: `{ label, icon, group, visible, submenu: (target: HTMLElement) => SubmenuEntry[] }`.
+ * A category whose submenu is empty is hidden.
+ */
+
+let _class;
+
+/**
+ * Build the class lazily: it extends a dnd5e class.
+ * @returns {typeof foundry.applications.ux.ContextMenu}
+ */
+export function submenuContextMenuClass() {
+  if ( _class ) return _class;
+  const Base = dnd5e.applications.ContextMenu5e ?? foundry.applications.ux.ContextMenu;
+
+  _class = class MultiAttackContextMenu extends Base {
+    constructor(container, selector, menuItems, options={}) {
+      // Remember the target: submenus are built after the native entries rendered.
+      const onOpen = options.onOpen;
+      super(container, selector, menuItems.map(MultiAttackContextMenu.#wrap), {
+        ...options,
+        onOpen: target => {
+          this.#target = target;
+          return onOpen?.(target);
+        }
+      });
+    }
+
+    /** @type {HTMLElement|null} */
+    #target = null;
+
+    /** Pending close of a submenu. */
+    #closeTimer = null;
+
+    /**
+     * Hide categories with nothing in them.
+     * @param {object} entry
+     * @returns {object}
+     */
+    static #wrap(entry) {
+      if ( typeof entry.submenu !== "function" ) return entry;
+      const visible = entry.visible;
+      return {
+        ...entry,
+        visible: target => {
+          if ( (typeof visible === "function") && !visible(target) ) return false;
+          if ( visible === false ) return false;
+          return entry.submenu(target).some(c => c.visible !== false);
+        }
+      };
+    }
+
+    /** @inheritDoc */
+    async _onRenderEntries(menu, options) {
+      await super._onRenderEntries?.(menu, options);
+      for ( const item of this.menuItems ) {
+        if ( (typeof item.submenu !== "function") || !menu.contains(item.element) ) continue;
+        const children = item.submenu(this.#target).filter(c => c.visible !== false);
+        const li = item.element;
+        li.classList.add("mam-has-submenu");
+        li.insertAdjacentHTML("beforeend", '<i class="fa-solid fa-caret-left mam-sub-caret" inert></i>');
+
+        const sub = document.createElement("menu");
+        sub.className = "context-items mam-submenu";
+        sub.setAttribute("popover", "manual");
+        children.forEach((child, index) => {
+          const entry = document.createElement("li");
+          entry.className = "context-item";
+          entry.dataset.mamSub = String(index);
+          if ( child.checked ) entry.classList.add("mam-checked");
+          if ( child.disabled ) entry.classList.add("mam-disabled");
+          const icon = document.createElement("i");
+          icon.className = `fa-fw ${child.checked ? "fa-solid fa-check" : (child.icon ?? "")}`;
+          icon.inert = true;
+          const span = document.createElement("span");
+          span.append(game.i18n.localize(child.label));
+          entry.append(icon, span);
+          sub.append(entry);
+        });
+        li._mamChildren = children;
+        li.append(sub);
+
+        li.addEventListener("pointerenter", () => this.#open(li));
+        li.addEventListener("pointerleave", () => this.#scheduleClose(li));
+      }
+    }
+
+    /**
+     * Show a category's submenu beside it, on the side with room (the chat sidebar is on the right).
+     * @param {HTMLElement} li
+     */
+    #open(li) {
+      clearTimeout(this.#closeTimer);
+      const menu = li.closest("#context-menu");
+      for ( const other of menu?.querySelectorAll(".mam-has-submenu.open") ?? [] ) {
+        if ( other !== li ) this.#hide(other);
+      }
+      const sub = li.querySelector(":scope > .mam-submenu");
+      if ( !sub || !menu ) return;
+      if ( !sub.matches(":popover-open") ) {
+        // Same look as the main menu, which the submenu is not visually inside of (top layer).
+        const style = getComputedStyle(menu);
+        for ( const p of ["background", "border", "borderRadius", "boxShadow", "color", "fontFamily", "fontSize"] ) {
+          sub.style[p] = style[p];
+        }
+        sub.showPopover();
+      }
+      li.classList.add("open");
+      const menuRect = menu.getBoundingClientRect();
+      const itemRect = li.getBoundingClientRect();
+      const { width, height } = sub.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const roomRight = clientWidth - menuRect.right;
+      const left = (roomRight >= width) ? menuRect.right - 2 : Math.max(0, menuRect.left - width + 2);
+      const top = Math.max(0, Math.min(itemRect.top - 4, clientHeight - height));
+      Object.assign(sub.style, { left: `${left}px`, top: `${top}px` });
+    }
+
+    /**
+     * Close a submenu after a short delay, unless the pointer comes back.
+     * @param {HTMLElement} li
+     */
+    #scheduleClose(li) {
+      clearTimeout(this.#closeTimer);
+      this.#closeTimer = setTimeout(() => this.#hide(li), 250);
+    }
+
+    /**
+     * @param {HTMLElement} li
+     */
+    #hide(li) {
+      li.classList.remove("open");
+      const sub = li.querySelector(":scope > .mam-submenu");
+      if ( sub?.matches(":popover-open") ) sub.hidePopover();
+    }
+
+    /** @inheritDoc */
+    _onClickItem(event, options) {
+      const child = event.target.closest("[data-mam-sub]");
+      const category = event.target.closest(".mam-has-submenu");
+      if ( !category ) return super._onClickItem(event, options);
+      event.preventDefault();
+      event.stopPropagation();
+      // A click on the category itself (touch screens): open its submenu.
+      if ( !child ) return this.#open(category);
+      const entry = category._mamChildren?.[Number(child.dataset.mamSub)];
+      if ( entry?.disabled ) return;
+      entry?.onClick?.(event, this.#target);
+      this.close();
+    }
+
+    /** @inheritDoc */
+    async close(options) {
+      clearTimeout(this.#closeTimer);
+      for ( const sub of document.querySelectorAll("#context-menu .mam-submenu:popover-open") ) sub.hidePopover();
+      return super.close(options);
+    }
+  };
+  return _class;
+}

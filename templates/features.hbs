@@ -22,14 +22,30 @@
                 </button>
             </div>
             {{else}}
+            {{#unless riderModes}}
             <span class="mam-feature-mention">{{ localize "MULTIATTACK.Features.MentionOnly" }}</span>
+            {{/unless}}
             {{/if}}
+
             <button type="button" class="mam-step mam-feature-remove" data-feature-action="remove"
                     data-tooltip="{{ localize "MULTIATTACK.Features.Remove" }}"
                     aria-label="{{ localize "MULTIATTACK.Features.Remove" }}">
                 <i class="fa-solid fa-xmark" inert></i>
             </button>
         </div>
+        {{#if riderModes}}
+        <div class="mam-feature-rider">
+            <span data-tooltip="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
+                {{ localize "MULTIATTACK.Features.Rider.Label" }}
+            </span>
+            <select class="mam-rider-mode" data-rider-mode="{{ index }}"
+                    aria-label="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
+                {{#each riderModes}}
+                <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+                {{/each}}
+            </select>
+        </div>
+        {{/if}}
     </div>
     {{/each}}
 

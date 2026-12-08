@@ -14,7 +14,15 @@ import { HARD_MAX_ATTACKS, loc } from "./constants.mjs";
  * @property {number} uses             Uses to spend (0 when the feature is only mentioned).
  * @property {boolean} limited         Does the feature have something to spend?
  * @property {number|null} available   Uses that can be spent right now (null: unknown / unlimited).
+ * @property {RiderMode|null} riderMode  How many attacks its extra damage may be added to (null: no damage).
  */
+
+/**
+ * @typedef {"once"|"uses"|"every"} RiderMode
+ *   once: one attack (Sneak Attack). uses: one attack per use spent (Superiority dice). every: every attack
+ *   (Hunter's Mark, Hex).
+ */
+export const RIDER_MODES = ["once", "uses", "every"];
 
 /* -------------------------------------------- */
 /*  Describing features                         */
@@ -93,8 +101,42 @@ export function describeFeature(item, activityId) {
     img: item.img,
     uses: limited ? 1 : 0,
     limited,
-    available
+    available,
+    riderMode: defaultRiderMode(item, limited)
   };
+}
+
+/**
+ * Default number of attacks a feature's extra damage may be added to. Not remembered: chosen again on every attack.
+ * - A lasting spell (concentration or a duration): every attack (Hunter's Mark, Hex, Divine Favor).
+ * - Something whose uses are spent: one attack per use (Superiority dice).
+ * - Anything else: one attack (Sneak Attack, Divine Strike).
+ * @param {Item5e} item
+ * @param {boolean} limited
+ * @returns {RiderMode|null}  Null when the item has no extra damage.
+ */
+export function defaultRiderMode(item, limited) {
+  if ( !damageActivity(item) ) return null;
+  if ( item.type === "spell" ) {
+    const duration = item.system.duration ?? {};
+    const lasting = item.system.properties?.has?.("concentration") || duration.concentration
+      || (duration.units && !["inst", ""].includes(duration.units));
+    if ( lasting ) return "every";
+  }
+  return limited ? "uses" : "once";
+}
+
+/**
+ * How many attacks a feature's extra damage may be added to.
+ * @param {{ riderMode: RiderMode|null, uses: number }} feature
+ * @returns {number}
+ */
+export function riderLimit(feature) {
+  switch ( feature.riderMode ) {
+    case "every": return Infinity;
+    case "uses": return Math.max(1, feature.uses || 0);
+    default: return 1;
+  }
 }
 
 /* -------------------------------------------- */
@@ -221,7 +263,8 @@ export async function spendFeatures(actor, features=[]) {
       limited: !!feature.limited,
       uses: spent,
       deltas,
-      refunded: false
+      refunded: false,
+      riderMode: feature.riderMode ?? null
     });
   }
   return entries;
@@ -248,6 +291,9 @@ export function featuresContext(state) {
     list: state.list.map((f, index) => ({
       ...f, index,
       max: f.available ?? HARD_MAX_ATTACKS,
+      riderModes: f.riderMode ? RIDER_MODES.map(value => ({
+        value, selected: value === f.riderMode, label: loc(`MULTIATTACK.Features.Rider.${value}`)
+      })) : null,
       tooltip: f.limited
         ? loc("MULTIATTACK.Features.Available", { n: f.available ?? "∞" })
         : loc("MULTIATTACK.Features.MentionOnly")
@@ -293,6 +339,12 @@ export function wireFeatures(app, state) {
   // Changes in this part never concern the roll configuration.
   for ( const type of ["change", "input"] ) part.addEventListener(type, event => {
     event.stopPropagation();
+    const select = event.target.closest("select[data-rider-mode]");
+    if ( select ) {
+      const feature = state.list[Number(select.dataset.riderMode)];
+      if ( feature && RIDER_MODES.includes(select.value) ) feature.riderMode = select.value;
+      return;
+    }
     const input = event.target.closest("input[data-feature]");
     if ( input ) {
       const feature = state.list[Number(input.dataset.feature)];
@@ -343,3 +395,19 @@ export function wireFeatures(app, state) {
   }
 }
 
+
+/* -------------------------------------------- */
+/*  Damage riders                               */
+/* -------------------------------------------- */
+
+/**
+ * The activity that provides a feature's extra damage (Sneak Attack, Divine Smite, Hunter's Mark...), if any.
+ * @param {Item5e} item
+ * @returns {Activity|null}
+ */
+export function damageActivity(item) {
+  const activities = item?.system?.activities;
+  if ( !activities ) return null;
+  const hasDamage = a => (typeof a.rollDamage === "function") && (a.damage?.parts?.length > 0);
+  return activities.find(a => (a.type === "damage") && hasDamage(a)) ?? activities.find(hasDamage) ?? null;
+}

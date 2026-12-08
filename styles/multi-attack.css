@@ -354,3 +354,63 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
 }
 .message .mam-row.void .mam-cell { opacity: 0.45; }
 .message .mam-row.void .mam-cell .total { text-decoration: line-through; }
+
+/* Damage riders: marker on the damage button and attacks list in the features tray. */
+.message .mam-row .mam-damage button.dice-roll { position: relative; }
+.message .mam-row .mam-damage .mam-rider-mark {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -3px;
+  font-size: var(--font-size-10, 10px);
+  color: var(--dnd5e-color-gold, var(--color-text-secondary));
+  pointer-events: none;
+}
+.message .mam-features-wrap .mam-feature-attacks {
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* Row context menu: categories with a submenu (scripts/context-menu.mjs). */
+#context-menu .context-item.mam-has-submenu { position: relative; }
+#context-menu .context-item.mam-has-submenu > span { flex: 1; }
+#context-menu .context-item.mam-has-submenu > .mam-sub-caret {
+  margin-inline-start: 8px;
+  opacity: 0.6;
+  font-size: 0.85em;
+}
+#context-menu .context-item.mam-has-submenu.open { background: var(--color-hover-bg, rgba(255, 255, 255, 0.08)); }
+#context-menu .mam-submenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px 0;
+  min-inline-size: 150px;
+  max-block-size: 80vh;
+  overflow-y: auto;
+  list-style: none;
+}
+#context-menu .mam-submenu .context-item.mam-checked > i { color: var(--dnd5e-color-gold, var(--color-text-emphatic)); }
+#context-menu .mam-submenu .context-item.mam-disabled { opacity: 0.45; cursor: default; }
+#context-menu .mam-submenu .context-item.mam-disabled:hover { background: none; }
+/* Feature rows: name shrinks, controls stay on one line; the extra damage choice wraps to its own line. */
+.multi-attack-dialog .mam-feature { flex-wrap: wrap; row-gap: 2px; }
+.multi-attack-dialog .mam-feature > label { flex: 1 1 0; min-inline-size: 0; }
+.multi-attack-dialog .mam-feature > .form-fields { flex: 0 0 auto; inline-size: max-content; flex-wrap: nowrap; }
+.multi-attack-dialog .mam-feature .mam-stepper input[type="number"] { inline-size: 2.75em; flex: 0 0 2.75em; }
+.multi-attack-dialog .mam-feature-rider {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+}
+.multi-attack-dialog .mam-feature-rider select.mam-rider-mode {
+  flex: 0 0 auto;
+  inline-size: auto;
+  max-inline-size: none;
+  block-size: 22px;
+  font-size: var(--font-size-11);
+}
