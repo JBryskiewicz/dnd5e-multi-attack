@@ -1,0 +1,372 @@
+import { HARD_MAX_ATTACKS, MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
+import { performMultiAttack, resolveUsage } from "./roller.mjs";
+
+/**
+ * Attack activities of an item.
+ * @param {Item5e} item
+ * @returns {AttackActivity[]}
+ */
+export function getAttackActivities(item) {
+  return item?.system?.activities?.getByType?.("attack") ?? [];
+}
+
+/**
+ * Should the Multi Attack option be offered for this item?
+ * @param {Item5e} item
+ * @returns {boolean}
+ */
+export function canMultiAttack(item) {
+  if ( !item?.actor || !item.isOwner || item.actor.system?.isGroup ) return false;
+  if ( (item.type === "feat") && setting("restrictFeatures") && (item.actor.type !== "npc") ) return false;
+  return getAttackActivities(item).some(a => a.canUse !== false);
+}
+
+/**
+ * Maximum number of attacks.
+ * @returns {number}
+ */
+function maxAttacks() {
+  return Math.clamp(Number(setting("maxAttacks")) || 15, 1, HARD_MAX_ATTACKS);
+}
+
+/**
+ * Spread a number of attacks evenly over a number of targets.
+ * @param {number} count
+ * @param {number} n
+ * @returns {number[]}
+ */
+function distribute(count, n) {
+  const base = Math.floor(count / n);
+  return Array.from({ length: n }, (_, i) => base + (i < (count % n) ? 1 : 0));
+}
+
+/* -------------------------------------------- */
+/*  "Number of attacks" part                    */
+/* -------------------------------------------- */
+
+/**
+ * @typedef CountState
+ * @property {number} count                    Default number of attacks.
+ * @property {number} max                      Maximum number of attacks.
+ * @property {TargetDescriptor5e[]} targets    Targets captured when the dialog opened.
+ * @property {number[]} perTarget              Default split when there are 2+ targets.
+ * @property {boolean} [showCount=true]        Render the part at all.
+ */
+
+/**
+ * Read the count (or per-target split) through a value getter, falling back to the defaults.
+ * @param {function(string): *} get
+ * @param {CountState} state
+ * @returns {{count?: number, perTarget?: number[]}}
+ */
+function readCount(get, state) {
+  if ( state.targets.length > 1 ) return {
+    perTarget: state.targets.map((_, i) => {
+      const value = get(`multiAttack.target${i}`);
+      return Math.clamp(Number(value ?? state.perTarget[i]) || 0, 0, state.max);
+    })
+  };
+  const value = get("multiAttack.count");
+  return { count: Math.clamp(Number(value ?? state.count) || 1, 1, state.max) };
+}
+
+/**
+ * Rendering context of the part.
+ * @param {CountState} state
+ * @param {function(string): *} [get]  Previously entered values.
+ * @returns {object}
+ */
+function countContext(state, get=() => undefined) {
+  const { count, perTarget } = readCount(get, state);
+  if ( !perTarget ) return { count, max: state.max, targets: [] };
+  return {
+    max: state.max,
+    total: perTarget.reduce((t, n) => t + n, 0),
+    targets: state.targets.map((t, i) => ({ name: t.name, img: t.img, count: perTarget[i] }))
+  };
+}
+
+/**
+ * Wire the +/- buttons, the live total and Enter in the part.
+ * @param {HTMLElement} root  Application element.
+ */
+function wireCount(root) {
+  const part = root?.querySelector(".multi-attack-count");
+  if ( !part || part.dataset.wired ) return;
+  part.dataset.wired = "true";
+  const max = Number(part.dataset.max) || HARD_MAX_ATTACKS;
+  const inputs = Array.from(part.querySelectorAll("input[data-count]"));
+  const output = part.querySelector("[data-total]");
+  const update = () => {
+    if ( !output ) return;
+    const total = inputs.reduce((t, i) => t + (Number(i.value) || 0), 0);
+    output.textContent = `${total} / ${max}`;
+    output.classList.toggle("over", total > max);
+  };
+
+  part.addEventListener("click", event => {
+    const button = event.target.closest(".mam-step");
+    if ( !button ) return;
+    event.preventDefault();
+    const input = button.parentElement.querySelector("input[data-count]");
+    const min = Number(input.min) || 0;
+    input.value = Math.clamp((Number(input.value) || 0) + Number(button.dataset.step), min, max);
+    update();
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  part.addEventListener("input", update);
+
+  // Enter in a count field triggers the dialog's default action instead of the first submit button.
+  part.addEventListener("keydown", event => {
+    if ( (event.key !== "Enter") || !event.target.matches("input") ) return;
+    event.preventDefault();
+    const button = root.querySelector('button[data-action="use"]')
+      ?? root.querySelector("button[type=submit][autofocus]")
+      ?? root.querySelector('button[data-action="normal"]');
+    button?.click();
+  });
+  update();
+}
+
+/* -------------------------------------------- */
+/*  Dialog classes (native dnd5e subclasses)    */
+/* -------------------------------------------- */
+
+let _classes;
+
+/**
+ * Lazily built subclasses of the native dnd5e dialogs, with a "Number of attacks" part added.
+ * @returns {{ MultiAttackRollDialog, MultiAttackUsageDialog, AttackChoiceDialog }}
+ */
+function dialogClasses() {
+  if ( _classes ) return _classes;
+  const { AttackRollConfigurationDialog } = dnd5e.applications.dice;
+  const { ActivityChoiceDialog, ActivityUsageDialog } = dnd5e.applications.activity;
+  const template = TEMPLATES.dialog;
+
+  /** Native attack roll dialog + number of attacks below the situational bonus. */
+  class MultiAttackRollDialog extends AttackRollConfigurationDialog {
+    static DEFAULT_OPTIONS = { classes: ["multi-attack-dialog"], multiAttack: null, onMultiAttack: null };
+
+    static PARTS = (() => {
+      const { formulas, configuration, buttons, ...rest } = AttackRollConfigurationDialog.PARTS;
+      return { formulas, multiAttack: { template }, configuration, ...rest, buttons };
+    })();
+
+    /** @inheritDoc */
+    _configureRenderParts(options) {
+      const parts = super._configureRenderParts(options);
+      if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
+      return parts;
+    }
+
+    /** @inheritDoc */
+    async _preparePartContext(partId, context, options) {
+      context = await super._preparePartContext(partId, context, options);
+      if ( partId === "multiAttack" ) context.ma = countContext(this.options.multiAttack);
+      return context;
+    }
+
+    /** @inheritDoc */
+    _onRender(context, options) {
+      super._onRender(context, options);
+      wireCount(this.element);
+    }
+
+    /** @inheritDoc */
+    _finalizeRolls(action) {
+      const rolls = super._finalizeRolls(action);
+      const state = this.options.multiAttack;
+      const form = this.form;
+      const get = name => form?.elements.namedItem(name)?.value;
+      this.options.onMultiAttack?.({
+        ...((state && (state.showCount !== false)) ? readCount(get, state) : {}),
+        situational: get("roll.0.situational") ?? "",
+        rollMode: this.message.rollMode
+      });
+      return rolls;
+    }
+  }
+
+  /** Native activity usage (cast) dialog + number of attacks below the scaling section. */
+  class MultiAttackUsageDialog extends ActivityUsageDialog {
+    static DEFAULT_OPTIONS = { classes: ["multi-attack-dialog"], multiAttack: null, onMultiAttack: null };
+
+    static PARTS = (() => {
+      const { scaling, ...rest } = ActivityUsageDialog.PARTS;
+      return { scaling, multiAttack: { template }, ...rest };
+    })();
+
+    /** Values entered so far (the usage dialog re-renders and merges the form on every change). */
+    #get = name => foundry.utils.getProperty(this.config ?? {}, name);
+
+    /** @inheritDoc */
+    async _preparePartContext(partId, context, options) {
+      context = await super._preparePartContext(partId, context, options);
+      if ( partId === "multiAttack" ) {
+        context.ma = { ...countContext(this.options.multiAttack, this.#get), boxed: true };
+      }
+      return context;
+    }
+
+    /** @inheritDoc */
+    _onRender(context, options) {
+      super._onRender(context, options);
+      wireCount(this.element);
+    }
+
+    /** @inheritDoc */
+    _onClose(options) {
+      super._onClose(options);
+      if ( this.used && this.options.multiAttack ) {
+        this.options.onMultiAttack?.(readCount(this.#get, this.options.multiAttack));
+      }
+    }
+  }
+
+  /** Native activity choice dialog, limited to attack activities. */
+  class AttackChoiceDialog extends ActivityChoiceDialog {
+    /** @inheritDoc */
+    async _prepareContext(options) {
+      const context = await super._prepareContext(options);
+      context.activities = context.activities.filter(a => this.item.system.activities.get(a.id)?.type === "attack");
+      return context;
+    }
+  }
+
+  return _classes = { MultiAttackRollDialog, MultiAttackUsageDialog, AttackChoiceDialog };
+}
+
+/* -------------------------------------------- */
+/*  Flow                                        */
+/* -------------------------------------------- */
+
+/**
+ * Turn a count or a per-target split into one target index (or null) per attack.
+ * @param {CountState} state
+ * @param {{count?: number, perTarget?: number[]}} chosen
+ * @returns {(number|null)[]}
+ */
+function buildAssignments(state, chosen={}) {
+  let assignments;
+  if ( state.targets.length > 1 ) {
+    assignments = (chosen.perTarget ?? state.perTarget).flatMap((n, i) => Array(n).fill(i));
+  } else {
+    const count = Math.max(1, Number(chosen.count ?? state.count) || 1);
+    assignments = Array(count).fill(state.targets.length ? 0 : null);
+  }
+  return assignments.slice(0, state.max);
+}
+
+/**
+ * Open Multi Attack for an item (or a specific attack activity) and roll.
+ *
+ * Weapons & co.: the native Attack Roll dialog with a "Number of attacks" field.
+ * Spells & limited-use items: the native usage (cast) dialog with that field, then the native Attack Roll dialog.
+ *
+ * @param {Item5e|AttackActivity} subject
+ * @param {object} [options]
+ * @param {Partial<import("./roller.mjs").MultiAttackConfig>&{count?: number, activity?: string}} [options.config]
+ *   Preset values.
+ * @param {boolean} [options.configure=true]  Show the dialogs. When false, `config.count` or assignments are used.
+ * @returns {Promise<ChatMessage|null>}
+ */
+export async function openMultiAttack(subject, { config={}, configure=true }={}) {
+  const isActivity = subject?.type === "attack" && subject?.item;
+  const item = isActivity ? subject.item : subject;
+  const activities = getAttackActivities(item).filter(a => a.canUse !== false);
+  if ( !activities.length ) {
+    ui.notifications.warn(loc("MULTIATTACK.Warning.NoActivity", { item: item?.name ?? "" }));
+    return null;
+  }
+
+  // Pick the attack activity.
+  let activity = isActivity ? subject : (config.activity ? item.system.activities.get(config.activity) : null);
+  if ( !activity ) {
+    if ( configure && (activities.length > 1) ) {
+      activity = await dialogClasses().AttackChoiceDialog.create(item);
+      if ( !activity ) return null;
+    }
+    else activity = activities[0];
+  }
+
+  const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
+  const targets = TargetsField.getDescriptors();
+  const max = maxAttacks();
+  const count = Math.clamp(config.count ?? item.getFlag(MODULE_ID, "count") ?? 2, 1, max);
+  /** @type {CountState} */
+  const state = {
+    count, max, targets,
+    perTarget: targets.length > 1 ? distribute(Math.max(count, targets.length), targets.length) : []
+  };
+  const use = config.use ?? isLimited(item, activity);
+
+  // No dialogs (API / macros).
+  if ( !configure ) {
+    const assignments = config.assignments ?? buildAssignments(state);
+    if ( !assignments.length ) return null;
+    return performMultiAttack(activity, { ...config, assignments, targets, use });
+  }
+
+  // 1. Usage (cast) dialog for spells and limited-use items, with the number of attacks.
+  let chosen = null;
+  let usage = null;
+  if ( use ) {
+    const { MultiAttackUsageDialog } = dialogClasses();
+    // `vanilla`: RSReforged would otherwise mark the usage card for its quick roll and add its own attack.
+    usage = await activity.use({ subsequentActions: false, vanilla: true }, {
+      applicationClass: MultiAttackUsageDialog,
+      options: { multiAttack: state, onMultiAttack: result => chosen = result }
+    }, {});
+    if ( !usage ) return null;
+  }
+  const { rollActivity, origin, scaling } = resolveUsage(activity, usage);
+
+  // 2. Native attack roll dialog. Its roll is the first attack; the number of attacks is asked here unless the
+  //    usage dialog already did.
+  const { MultiAttackRollDialog } = dialogClasses();
+  let rolled = null;
+  const firstRolls = await rollActivity.rollAttack({}, {
+    applicationClass: MultiAttackRollDialog,
+    options: {
+      multiAttack: { ...state, ...(chosen ?? {}), showCount: !chosen },
+      onMultiAttack: result => rolled = result,
+      window: { title: loc("MULTIATTACK.Dialog.Title") }
+    }
+  }, { create: false });
+  const firstRoll = firstRolls?.[0];
+  if ( !firstRoll || !rolled ) return null;
+
+  const assignments = buildAssignments(state, { ...(chosen ?? {}), ...rolled });
+  if ( !assignments.length ) return null;
+  const first = assignments[0];
+  firstRoll.options.target = Number.isInteger(first) ? (targets[first]?.ac ?? undefined) : undefined;
+
+  if ( item.isOwner && (item.getFlag(MODULE_ID, "count") !== assignments.length) && item.actor?.items.has(item.id) ) {
+    await item.setFlag(MODULE_ID, "count", assignments.length);
+  }
+
+  const { ability, ammunition, attackMode, mastery, advantageMode } = firstRoll.options;
+  return performMultiAttack(rollActivity, {
+    assignments, targets, origin, scaling, firstRoll,
+    ability, ammunition, attackMode, mastery, advantageMode,
+    situational: rolled.situational,
+    rollMode: rolled.rollMode
+  });
+}
+
+/* -------------------------------------------- */
+
+/**
+ * Does using this activity normally consume something worth tracking?
+ * @param {Item5e} item
+ * @param {Activity} activity
+ * @returns {boolean}
+ */
+function isLimited(item, activity) {
+  if ( (item.type === "spell") && (item.system.level > 0) ) return true;
+  if ( activity.consumption?.targets?.length ) return true;
+  if ( item.system.uses?.max ) return true;
+  if ( item.hasRecharge ) return true;
+  return false;
+}

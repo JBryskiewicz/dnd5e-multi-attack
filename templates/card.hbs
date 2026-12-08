@@ -1,0 +1,131 @@
+<div class="chat-card multi-attack-card">
+
+    {{!-- Header --}}
+    {{> "dnd5e.card-header" }}
+
+    {{!-- Supplements --}}
+    {{#if mastery}}
+    <p class="supplement">
+        <strong>{{ localize "DND5E.WEAPON.Mastery.Flavor" }}</strong>
+        {{#if mastery.reference}}
+        <a class="content-link" draggable="true" data-link data-uuid="{{ mastery.reference }}"
+           data-tooltip="{{ mastery.label }}">{{ mastery.label }}</a>
+        {{else}}
+        {{ mastery.label }}
+        {{/if}}
+    </p>
+    {{/if}}
+
+    {{!-- Rows --}}
+    {{> "dnd5e.card-rows" }}
+</div>
+
+{{!-- Targets --}}
+{{#if targets.length}}
+<section class="icon-row">
+    <i class="fa-fw fa-solid fa-bullseye" aria-label="{{ localize "MULTIATTACK.Card.Targets" }}"></i>
+    <ul class="unlist targets pills">
+        {{#each targets}}
+        <li>
+            <target-pill {{#if showAC}}data-value="{{ ifThen hasAC ac "∞" }}"{{/if}}>
+                <label>{{ name }}{{#if summary}} <span class="mam-target-summary">{{ summary }}</span>{{/if}}</label>
+                <datalist>
+                    <option value="{{ token }}">{{ name }}</option>
+                </datalist>
+            </target-pill>
+        </li>
+        {{/each}}
+    </ul>
+</section>
+{{/if}}
+
+{{!-- Retroactive roll mode for all attacks --}}
+{{#if canEdit}}
+<section class="icon-row mam-modes">
+    <i class="fa-fw fa-solid fa-dice-d20" aria-label="{{ localize "MULTIATTACK.Card.RollMode" }}"
+       data-tooltip="{{ localize "MULTIATTACK.Card.RollMode" }}"></i>
+    <div class="mam-mode-buttons">
+        {{#each modes}}
+        <button type="button" class="labelled" data-action="mamRollMode" data-mode="{{ value }}"
+                aria-pressed="{{ pressed }}">{{ label }}</button>
+        {{/each}}
+    </div>
+</section>
+{{/if}}
+
+{{!-- One row per attack: # | to hit | damage | crit | apply --}}
+<div class="mam-rows">
+    {{#each attacks}}
+    <section class="icon-row mam-row {{ state }} {{ advantage }} {{#if applied}}applied{{/if}}" data-row="{{ index }}">
+        <span class="mam-index" {{#if @root.canEdit}}data-action="mamToggleHit"{{/if}}
+              data-tooltip="{{ tooltip }}">{{ n }}</span>
+
+        <div class="mam-cell mam-attack">
+            {{{ attack }}}
+            {{#if advantage}}
+            <i class="mam-adv fa-solid {{#if (eq advantage "advantage")}}fa-angles-up{{else}}fa-angles-down{{/if}}"
+               inert></i>
+            {{/if}}
+        </div>
+
+        <div class="mam-cell mam-damage">
+            {{#if damage}}
+            <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}}" {{ disabled damage.isPrivate }}>
+                {{#if damage.critical}}
+                <span class="icons"><i class="fa-solid fa-burst" inert></i></span>
+                {{/if}}
+                <span class="result">
+                    <strong class="total">{{ damage.total }}</strong>
+                </span>
+            </button>
+            {{#unless damage.isPrivate}}
+            <div class="roll-breakdown" popover>{{> "dnd5e.damage-breakdown" damage }}</div>
+            {{/unless}}
+            {{else}}
+            <span class="mam-none">{{ localize "MULTIATTACK.Card.NoDamage" }}</span>
+            {{/if}}
+        </div>
+
+        {{#if @root.canEdit}}
+        {{#if damage}}
+        <button type="button" class="icon mam-crit" data-action="mamToggleCrit" aria-pressed="{{ critical }}"
+                {{ disabled blocked }}
+                data-tooltip="{{ localize "MULTIATTACK.Card.ToggleCritical" }}"
+                aria-label="{{ localize "MULTIATTACK.Card.ToggleCritical" }}">
+            <i class="fa-solid fa-bolt" inert></i>
+        </button>
+        {{/if}}
+        {{/if}}
+
+        {{#if damage}}
+        {{#unless damage.isPrivate}}
+        {{#if blocked}}
+        {{!-- Applied or missed. Disabled buttons get no tooltip events: the tooltip sits on a wrapper. --}}
+        <span class="mam-applied" data-tooltip="{{ blocked.tooltip }}">
+            <button type="button" class="icon mam-apply" disabled aria-label="{{ blocked.label }}">
+                <i class="fa-solid fa-burst" inert></i>
+            </button>
+        </span>
+        {{else}}
+        <button type="button" class="icon mam-apply" data-action="mamApply"
+                data-tooltip="{{ localize "MULTIATTACK.Card.ApplyRow" }}"
+                aria-label="{{ localize "MULTIATTACK.Card.ApplyRow" }}">
+            <i class="fa-solid fa-burst" inert></i>
+        </button>
+        {{/if}}
+        {{/unless}}
+        {{/if}}
+    </section>
+    {{/each}}
+</div>
+
+{{!-- Total --}}
+<section class="icon-row mam-total">
+    <i class="fa-fw fa-solid fa-calculator" aria-label="{{ localize "MULTIATTACK.Card.Total" }}"></i>
+    <span class="mam-total-label">{{ totalLabel }}</span>
+    <strong class="mam-total-value">{{ total }}</strong>
+</section>
+
+{{#if showTray}}
+<multi-attack-damage-application class="dnd5e2"></multi-attack-damage-application>
+{{/if}}

@@ -1,0 +1,222 @@
+/* ------------------------------------------ */
+/*  Multi Attack chat card                    */
+/*  Builds on the native dnd5e compact card.  */
+/* ------------------------------------------ */
+
+.message .mam-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.message .mam-row.icon-row {
+  gap: 4px;
+}
+
+/* Index badge: neutral / hit / miss */
+.message .mam-row .mam-index {
+  flex: 0 0 22px;
+  block-size: 22px;
+  inline-size: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--dnd5e-color-gold);
+  border-radius: 50%;
+  font-family: var(--dnd5e-font-roboto-condensed, inherit);
+  font-size: var(--font-size-11);
+  font-weight: bold;
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+.message .mam-row .mam-index[data-action] { cursor: pointer; }
+.message .mam-row.hit .mam-index {
+  border-color: var(--color-level-success-border, var(--color-level-success));
+  color: var(--color-level-success);
+}
+.message .mam-row.miss .mam-index {
+  border-color: var(--color-level-error-border, var(--color-level-error));
+  color: var(--color-level-error);
+}
+.message .mam-row.unknown .mam-index {
+  border-style: dashed;
+}
+
+/* Roll cells */
+.message .mam-row .mam-cell {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  position: relative;
+}
+.message .mam-row .mam-cell.mam-attack { flex: 1.15; }
+.message .mam-row .mam-cell > button.dice-roll { inline-size: 100%; }
+
+.message .mam-row .mam-cell .mam-adv {
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  font-size: var(--font-size-9, 9px);
+  color: var(--dnd5e-color-gold);
+  pointer-events: none;
+}
+.message .mam-row.disadvantage .mam-cell .mam-adv { color: var(--color-level-error); }
+
+.message .mam-row .mam-none {
+  flex: 1;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+/* Roll breakdown popovers: as wide as the to-hit + damage cells, just below the row (above if no room). */
+.message .mam-row {
+  anchor-scope: --mam-hit, --mam-dmg;
+}
+.message .mam-row .mam-attack { anchor-name: --mam-hit; }
+.message .mam-row .mam-damage { anchor-name: --mam-dmg; }
+.chat-log .message.compact .mam-row .roll-breakdown,
+.chat-popout .message.compact .mam-row .roll-breakdown {
+  position-anchor: --mam-hit;
+  inset: calc(anchor(--mam-hit end) + 4px) anchor(--mam-dmg end) auto anchor(--mam-hit start);
+}
+
+/* Applied rows: damage greyed out, crit / apply disabled (the wrapper carries the tooltip). */
+.message .mam-row.applied .mam-damage button.dice-roll { opacity: 0.55; }
+.message .mam-row > .mam-applied {
+  display: flex;
+  flex: 0 0 var(--button-size, 24px);
+}
+.message .mam-row > .mam-applied > button.icon {
+  inline-size: var(--button-size, 24px);
+  font-size: var(--font-size-11);
+}
+.message .mam-row > button.icon:disabled,
+.message .mam-row > .mam-applied > button.icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Tray: Apply + Undo on one line. */
+multi-attack-damage-application .mam-apply-row {
+  display: flex;
+  gap: 4px;
+}
+multi-attack-damage-application .mam-apply-row > .apply-button { flex: 1; }
+multi-attack-damage-application .mam-apply-row > .apply-button:disabled { opacity: 0.5; cursor: default; }
+multi-attack-damage-application .mam-apply-row > .mam-undo {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px;
+  font-size: var(--font-size-11);
+}
+
+/* Tray multiplier buttons: space between the heart and the "½" of half healing. */
+multi-attack-damage-application .multiplier-button > span:has(> i) {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Damage of a missed attack is greyed out (still clickable / applicable). */
+.message .mam-row.miss .mam-damage button.dice-roll { opacity: 0.55; }
+.message .mam-row.miss .mam-damage button.dice-roll .total { text-decoration: line-through; }
+
+.message .mam-damage button.dice-roll.critical .icons { color: var(--color-level-success); }
+
+/* Small square buttons (crit / apply) */
+.message .mam-row > button.icon {
+  flex: 0 0 var(--button-size, 24px);
+  inline-size: var(--button-size, 24px);
+  font-size: var(--font-size-11);
+}
+.message .mam-row > button.mam-crit { color: var(--color-text-secondary); }
+.message .mam-row > button.mam-crit[aria-pressed="true"] {
+  color: var(--color-level-success);
+  border-color: var(--color-level-success-border, var(--color-level-success));
+}
+
+/* Card-wide roll mode */
+.message .mam-modes .mam-mode-buttons {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+}
+.message .mam-modes .mam-mode-buttons button {
+  flex: 1;
+  justify-content: center;
+}
+.message .mam-modes .mam-mode-buttons button[aria-pressed="true"] {
+  border-color: var(--dnd5e-color-gold);
+  box-shadow: 0 0 4px var(--dnd5e-color-gold);
+  font-weight: bold;
+}
+
+/* Targets */
+.message .mam-target-summary {
+  margin-inline-start: 2px;
+  font-weight: bold;
+}
+
+/* Total */
+.message .mam-total {
+  border-block-start: 1px solid var(--dnd5e-color-gold);
+  padding-block-start: 4px;
+}
+.message .mam-total .mam-total-label {
+  flex: 1;
+  font-family: var(--dnd5e-font-roboto-condensed, inherit);
+  text-transform: uppercase;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+}
+.message .mam-total .mam-total-value {
+  font-size: var(--font-size-16);
+  min-inline-size: 2ch;
+  text-align: end;
+}
+
+/* ------------------------------------------ */
+/*  Dialog                                    */
+/* ------------------------------------------ */
+
+/* "Number of attacks" part, added to the native attack roll and usage dialogs. */
+.multi-attack-dialog .mam-stepper {
+  justify-content: flex-end;
+  gap: 4px;
+}
+.multi-attack-dialog .mam-stepper input[type="number"] {
+  inline-size: 4em;
+  flex: 0 0 4em;
+  text-align: center;
+}
+.multi-attack-dialog .mam-stepper .mam-step {
+  flex: 0 0 var(--input-height, 28px);
+  inline-size: var(--input-height, 28px);
+  block-size: var(--input-height, 28px);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-11);
+}
+.multi-attack-dialog .mam-target label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.multi-attack-dialog .mam-target img {
+  inline-size: 24px;
+  block-size: 24px;
+  border: none;
+  object-fit: contain;
+}
+.multi-attack-dialog .mam-dialog-total {
+  margin-inline-start: 6px;
+  font-weight: normal;
+}
+.multi-attack-dialog .mam-dialog-total.over {
+  color: var(--color-level-error);
+}

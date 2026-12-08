@@ -1,0 +1,101 @@
+import { MESSAGE_TYPE, MODULE_ID, TEMPLATES, TRAY_TAG, HARD_MAX_ATTACKS, loc } from "./constants.mjs";
+import { createMessageDataClass } from "./message-data.mjs";
+import { defineDamageTray } from "./damage-tray.mjs";
+import { canMultiAttack, getAttackActivities, openMultiAttack } from "./dialog.mjs";
+import { performMultiAttack } from "./roller.mjs";
+
+/* -------------------------------------------- */
+/*  Init                                        */
+/* -------------------------------------------- */
+
+Hooks.once("init", () => {
+  if ( game.system.id !== "dnd5e" ) return;
+
+  registerSettings();
+
+  // Chat message sub-type & its rendering.
+  CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();
+  defineDamageTray();
+  const TRAY_TYPES = CONFIG.ChatMessage.documentClass?.TRAY_TYPES;
+  if ( Array.isArray(TRAY_TYPES) && !TRAY_TYPES.includes(TRAY_TAG) ) TRAY_TYPES.push(TRAY_TAG);
+
+  foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.dialog]);
+
+  // Public API: game.modules.get("dnd5e-multi-attack").api
+  game.modules.get(MODULE_ID).api = {
+    /** Open the dialog for an item or attack activity. */
+    open: openMultiAttack,
+    /** Roll without dialog: api.roll(activity, { assignments: [0, 0, null], advantageMode: 1 }). */
+    roll: performMultiAttack,
+    canMultiAttack,
+    getAttackActivities
+  };
+});
+
+/* -------------------------------------------- */
+
+function registerSettings() {
+  game.settings.register(MODULE_ID, "maxAttacks", {
+    name: "MULTIATTACK.Settings.MaxAttacks.Name",
+    hint: "MULTIATTACK.Settings.MaxAttacks.Hint",
+    scope: "world",
+    config: true,
+    type: new foundry.data.fields.NumberField({ integer: true, min: 1, max: HARD_MAX_ATTACKS, initial: 15 })
+  });
+  game.settings.register(MODULE_ID, "restrictFeatures", {
+    name: "MULTIATTACK.Settings.RestrictFeatures.Name",
+    hint: "MULTIATTACK.Settings.RestrictFeatures.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+  game.settings.register(MODULE_ID, "diceSoNice", {
+    name: "MULTIATTACK.Settings.Dice.Name",
+    hint: "MULTIATTACK.Settings.Dice.Hint",
+    scope: "client",
+    config: true,
+    type: String,
+    choices: {
+      all: "MULTIATTACK.Settings.Dice.All",
+      sequence: "MULTIATTACK.Settings.Dice.Sequence",
+      attack: "MULTIATTACK.Settings.Dice.Attack",
+      none: "MULTIATTACK.Settings.Dice.None"
+    },
+    default: "all"
+  });
+}
+
+/* -------------------------------------------- */
+/*  Context menus                               */
+/* -------------------------------------------- */
+
+const menuEntry = onClick => ({
+  label: "MULTIATTACK.Title",
+  icon: '<i class="fa-solid fa-swords fa-fw"></i>',
+  group: "action",
+  onClick
+});
+
+// Item rows on actor sheets (characters & NPCs).
+Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
+  if ( !canMultiAttack(item) ) return;
+  const entry = menuEntry(() => openMultiAttack(item));
+  // Put it right after "Display Card" when possible, otherwise at the end.
+  const index = menuItems.findIndex(m => m.label === "DND5E.DisplayCard");
+  if ( index >= 0 ) menuItems.splice(index + 1, 0, entry);
+  else menuItems.push(entry);
+});
+
+// Individual activity rows (e.g. an item with several attack activities).
+Hooks.on("dnd5e.getItemActivityContext", (activity, target, menuItems) => {
+  if ( (activity?.type !== "attack") || !canMultiAttack(activity.item) ) return;
+  menuItems.push(menuEntry(() => openMultiAttack(activity)));
+});
+
+Hooks.once("ready", () => {
+  if ( game.system.id !== "dnd5e" ) return;
+  if ( !foundry.utils.isNewerVersion(game.system.version, "6.0.99") ) {
+    console.warn(`${MODULE_ID} | ${loc("MULTIATTACK.Title")} was built for dnd5e 6.1+; found ${game.system.version}.`);
+  }
+});

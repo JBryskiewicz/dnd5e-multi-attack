@@ -1,0 +1,54 @@
+{
+  "id": "dnd5e-multi-attack",
+  "title": "[DnD5e] Multi Attack",
+  "description": "Roll several attacks (Extra Attack, Multiattack, Scorching Ray...) at once into a single aggregated chat card with per-attack hit/miss, damage application and retroactive advantage / critical adjustments.",
+  "version": "1.0.0",
+  "authors": [
+    {
+      "name": "JBryskiewicz",
+      "url": "https://github.com/JBryskiewicz"
+    }
+  ],
+  "url": "https://github.com/JBryskiewicz/dnd5e-multi-attack",
+  "manifest": "https://github.com/JBryskiewicz/dnd5e-multi-attack/releases/latest/download/module.json",
+  "download": "https://github.com/JBryskiewicz/dnd5e-multi-attack/releases/download/v1.0.0/module.zip",
+  "bugs": "https://github.com/JBryskiewicz/dnd5e-multi-attack/issues",
+  "readme": "https://github.com/JBryskiewicz/dnd5e-multi-attack/blob/main/README.md",
+  "license": "LICENSE",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "dnd5e",
+        "type": "system",
+        "compatibility": {
+          "minimum": "6.1.0"
+        }
+      }
+    ]
+  },
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/multi-attack.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "documentTypes": {
+    "ChatMessage": {
+      "multiattack": {}
+    }
+  },
+  "flags": {
+    "canUpload": true
+  }
+}

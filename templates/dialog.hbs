@@ -1,0 +1,48 @@
+<div class="multi-attack-count" data-max="{{ ma.max }}">
+    {{#if ma.targets.length}}
+    <fieldset>
+        <legend>
+            {{ localize "MULTIATTACK.Dialog.PerTarget" }}
+            <span class="mam-dialog-total" data-total>{{ ma.total }} / {{ ma.max }}</span>
+        </legend>
+        {{#each ma.targets}}
+        <div class="form-group mam-target">
+            <label>
+                {{#if img}}<img src="{{ img }}" alt="">{{/if}}
+                <span>{{ name }}</span>
+            </label>
+            <div class="form-fields mam-stepper">
+                <button type="button" class="mam-step" data-step="-1"
+                        aria-label="{{ localize "MULTIATTACK.Dialog.Decrease" }}">
+                    <i class="fa-solid fa-minus" inert></i>
+                </button>
+                <input type="number" name="multiAttack.target{{ @index }}" value="{{ count }}" min="0"
+                       max="{{ @root.ma.max }}" step="1" data-count>
+                <button type="button" class="mam-step" data-step="1"
+                        aria-label="{{ localize "MULTIATTACK.Dialog.Increase" }}">
+                    <i class="fa-solid fa-plus" inert></i>
+                </button>
+            </div>
+        </div>
+        {{/each}}
+    </fieldset>
+    {{else}}
+    {{#if ma.boxed}}<fieldset><legend>{{ localize "MULTIATTACK.Title" }}</legend>{{/if}}
+    <div class="form-group">
+        <label>{{ localize "MULTIATTACK.Dialog.Count" }}</label>
+        <div class="form-fields mam-stepper">
+            <button type="button" class="mam-step" data-step="-1"
+                    aria-label="{{ localize "MULTIATTACK.Dialog.Decrease" }}">
+                <i class="fa-solid fa-minus" inert></i>
+            </button>
+            <input type="number" name="multiAttack.count" value="{{ ma.count }}" min="1" max="{{ ma.max }}"
+                   step="1" data-count>
+            <button type="button" class="mam-step" data-step="1"
+                    aria-label="{{ localize "MULTIATTACK.Dialog.Increase" }}">
+                <i class="fa-solid fa-plus" inert></i>
+            </button>
+        </div>
+    </div>
+    {{#if ma.boxed}}</fieldset>{{/if}}
+    {{/if}}
+</div>

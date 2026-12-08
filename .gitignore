@@ -1,0 +1,9 @@
+# Editor
+.idea/
+.vscode/
+
+# Local session notes (contain local paths)
+HANDOFF.md
+
+# Build output
+module.zip
