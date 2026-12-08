@@ -50,7 +50,7 @@ export function defineDamageTray() {
         this.applyButton.replaceWith(row);
         row.append(this.applyButton);
       }
-      const last = system.canEdit ? system.applied.findLast(a => a.source === "tray") : null;
+      const last = system.canManage ? system.applied.findLast(a => a.source === "tray") : null;
       let undo = row.querySelector(".mam-undo");
       if ( !last ) {
         undo?.remove();
@@ -114,7 +114,7 @@ export function defineDamageTray() {
     async _onApplyDamage(event) {
       event.preventDefault();
       const system = this.chatMessage.system;
-      if ( !system.getHitRows().length ) return;
+      if ( !system.canManage || !system.getHitRows().length ) return;
       this.applyButton.disabled = true;
       const rows = new Set();
       const changes = [];

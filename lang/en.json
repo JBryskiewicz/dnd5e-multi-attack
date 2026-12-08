@@ -49,6 +49,7 @@
   "MULTIATTACK.Context.ApplyDouble": "Apply Double Damage to Selected",
   "MULTIATTACK.Warning.NoActivity": "{item} has no attack activity.",
   "MULTIATTACK.Warning.NoTokens": "Select one or more tokens to apply damage to.",
+  "MULTIATTACK.Warning.GMOnly": "Only a GM can change hits, targets or damage application.",
   "MULTIATTACK.Warning.NoPermission": "Only the author of this message or a GM can change it.",
   "MULTIATTACK.Warning.MissingActivity": "The item or activity used for this attack no longer exists.",
   "MULTIATTACK.Warning.Cancelled": "Multi Attack cancelled: attack {n} could not be rolled.",

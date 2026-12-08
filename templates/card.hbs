@@ -57,7 +57,7 @@
 <div class="mam-rows">
     {{#each attacks}}
     <section class="icon-row mam-row {{ state }} {{ advantage }} {{#if applied}}applied{{/if}}" data-row="{{ index }}">
-        <span class="mam-index" {{#if @root.canEdit}}data-action="mamToggleHit"{{/if}}
+        <span class="mam-index" {{#if @root.canManage}}data-action="mamToggleHit"{{/if}}
               data-tooltip="{{ tooltip }}">{{ n }}</span>
 
         <div class="mam-cell mam-attack">
@@ -97,6 +97,7 @@
         {{/if}}
         {{/if}}
 
+        {{#if @root.canManage}}
         {{#if damage}}
         {{#unless damage.isPrivate}}
         {{#if blocked}}
@@ -114,6 +115,7 @@
         </button>
         {{/if}}
         {{/unless}}
+        {{/if}}
         {{/if}}
     </section>
     {{/each}}

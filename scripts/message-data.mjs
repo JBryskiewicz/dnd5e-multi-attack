@@ -102,11 +102,30 @@ export function createMessageDataClass() {
     }
 
     /**
-     * Can the current user change this card?
+     * Can the current user change the rolls of this card (advantage / disadvantage, critical)?
+     * The player who rolled it and GMs.
      * @type {boolean}
      */
     get canEdit() {
       return this.parent.isOwner;
+    }
+
+    /**
+     * Can the current user decide outcomes: hit / miss, targets, damage application and undo? GMs only.
+     * @type {boolean}
+     */
+    get canManage() {
+      return game.user.isGM;
+    }
+
+    /**
+     * Warn and refuse when the current user may not manage this card.
+     * @returns {boolean}
+     */
+    #checkManage() {
+      if ( this.canManage ) return true;
+      ui.notifications.warn("MULTIATTACK.Warning.GMOnly", { localize: true });
+      return false;
     }
 
     /* -------------------------------------------- */
@@ -265,6 +284,7 @@ export function createMessageDataClass() {
      * @param {number} [multiplier=1]  Negative values heal.
      */
     async applyRowDamage(index, multiplier=1) {
+      if ( !this.#checkManage() ) return;
       const row = this.rows[index];
       if ( !row || this.getRowApplication(index) || !this.evaluateRow(row).hit ) return;
       const tokens = (canvas.tokens?.controlled ?? []).filter(t => t.actor);
@@ -316,7 +336,7 @@ export function createMessageDataClass() {
      * @param {object[]} data.changes
      */
     async recordApplication({ source, rows, multiplier, changes }) {
-      if ( !this.canEdit || !rows.length || !changes.length ) return;
+      if ( !this.canManage || !rows.length || !changes.length ) return;
       const applied = [...foundry.utils.deepClone(this._source.applied ?? []), {
         id: foundry.utils.randomID(), source, rows, multiplier, user: game.user.id, changes
       }];
@@ -328,10 +348,7 @@ export function createMessageDataClass() {
      * @param {string} id
      */
     async undoApplication(id) {
-      if ( !this.canEdit ) {
-        ui.notifications.warn("MULTIATTACK.Warning.NoPermission", { localize: true });
-        return;
-      }
+      if ( !this.#checkManage() ) return;
       const application = this.applied.find(a => a.id === id);
       if ( !application ) return;
       for ( const change of application.changes ) {
@@ -458,6 +475,7 @@ export function createMessageDataClass() {
      * @param {"hit"|"miss"|null} [value]
      */
     async setHit(index, value) {
+      if ( !this.#checkManage() ) return;
       const evaluation = this.rows[index] ? this.evaluateRow(this.rows[index], { reveal: true }) : null;
       return this.modify(async rows => {
         const row = rows[index];
@@ -477,6 +495,7 @@ export function createMessageDataClass() {
      * @param {number} target
      */
     async setTarget(index, target) {
+      if ( !this.#checkManage() ) return;
       return this.modify(async rows => {
         if ( rows[index] ) rows[index].target = target;
       });
@@ -491,8 +510,9 @@ export function createMessageDataClass() {
       const isPrivate = !this.parent.isContentVisible;
       const reveal = this.displayResult;
       const canEdit = this.canEdit && !isPrivate;
+      const canManage = this.canManage && !isPrivate;
       const ADV = CONFIG.Dice.D20Roll.ADV_MODE;
-      const context = { isPrivate, canEdit };
+      const context = { isPrivate, canEdit, canManage };
 
       // Header, mastery & properties (same as the native attack card).
       const item = this.parent.getAssociatedItem();
@@ -533,7 +553,7 @@ export function createMessageDataClass() {
             : loc(`MULTIATTACK.Card.${evaluation.hit ? "Hit" : "Miss"}`));
           if ( evaluation.manual ) tooltip.push(loc("MULTIATTACK.Card.Override"));
         }
-        if ( canEdit ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
+        if ( canManage ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
 
         const application = this.getRowApplication(index);
         let applied = null;
@@ -543,7 +563,7 @@ export function createMessageDataClass() {
             loc(application.multiplier < 0 ? "MULTIATTACK.Card.AppliedHealing" : "MULTIATTACK.Card.Applied", {
               multiplier: Math.abs(application.multiplier), targets: names
             }),
-            canEdit ? loc(`MULTIATTACK.Card.${application.source === "tray" ? "UndoTotalHint" : "UndoHint"}`) : ""
+            canManage ? loc(`MULTIATTACK.Card.${application.source === "tray" ? "UndoTotalHint" : "UndoHint"}`) : ""
           ];
           applied = { tooltip: lines.filterJoin("<br>"), label: lines.filterJoin(". ") };
         }
@@ -552,7 +572,7 @@ export function createMessageDataClass() {
         // Uses the displayed evaluation, so players who may not see AC results learn nothing from the buttons.
         const missed = !applied && !evaluation.hit;
         const blocked = applied ?? (missed ? {
-          tooltip: [loc("MULTIATTACK.Card.Missed"), canEdit ? loc("MULTIATTACK.Card.MissedHint") : ""].filterJoin("<br>"),
+          tooltip: [loc("MULTIATTACK.Card.Missed"), canManage ? loc("MULTIATTACK.Card.MissedHint") : ""].filterJoin("<br>"),
           label: loc("MULTIATTACK.Card.Missed")
         } : null);
 
@@ -604,8 +624,8 @@ export function createMessageDataClass() {
         : loc(`MULTIATTACK.Card.TotalHits${suffix}`, {
           hits: hitRows.length, count: this.rows.length, applied: appliedCount
         });
-      context.showTray = !isPrivate && context.attacks.some(a => a.damage)
-        && (game.user.isGM || dnd5e.settings.allowPlayerDamageTray);
+      // Damage application is the GM's job: the tray is GM-only, whatever dnd5e's player tray setting says.
+      context.showTray = canManage && context.attacks.some(a => a.damage);
 
       return context;
     }
@@ -683,7 +703,11 @@ export function createMessageDataClass() {
         const row = sys().rows[rowOf(target)];
         return !!row && sys().evaluateRow(row).hit;
       };
-      const canApply = target => hasDamage(target) && !applicationOf(target) && isHit(target);
+      // Rolls (advantage, critical): the player who rolled the card and GMs. Outcomes (hit / miss, target,
+      // damage application, undo): GMs only.
+      const manager = () => game.user.isGM;
+      const canCrit = target => hasDamage(target) && !applicationOf(target) && isHit(target);
+      const canApply = target => manager() && canCrit(target);
       const apply = multiplier => ({
         visible: canApply, onClick: (e, t) => sys().applyRowDamage(rowOf(t), multiplier)
       });
@@ -695,17 +719,17 @@ export function createMessageDataClass() {
         { label: "MULTIATTACK.Context.Disadvantage", icon: "fa-solid fa-angles-down", group: "roll",
           visible: editable, onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.DISADVANTAGE) },
         { label: "MULTIATTACK.Context.ToggleCritical", icon: "fa-solid fa-bolt", group: "roll",
-          visible: t => editable() && canApply(t), onClick: (e, t) => sys().toggleCritical(rowOf(t)) },
+          visible: t => editable() && canCrit(t), onClick: (e, t) => sys().toggleCritical(rowOf(t)) },
         { label: "MULTIATTACK.Context.MarkHit", icon: "fa-solid fa-check", group: "hit",
-          visible: editable, onClick: (e, t) => sys().setHit(rowOf(t), "hit") },
+          visible: manager, onClick: (e, t) => sys().setHit(rowOf(t), "hit") },
         { label: "MULTIATTACK.Context.MarkMiss", icon: "fa-solid fa-xmark", group: "hit",
-          visible: editable, onClick: (e, t) => sys().setHit(rowOf(t), "miss") },
+          visible: manager, onClick: (e, t) => sys().setHit(rowOf(t), "miss") },
         { label: "MULTIATTACK.Context.MarkAuto", icon: "fa-solid fa-wand-magic-sparkles", group: "hit",
-          visible: t => editable() && !!sys().rows[rowOf(t)]?.hit, onClick: (e, t) => sys().setHit(rowOf(t), null) }
+          visible: t => manager() && !!sys().rows[rowOf(t)]?.hit, onClick: (e, t) => sys().setHit(rowOf(t), null) }
       ];
       if ( this.targets.length > 1 ) this.targets.forEach((target, i) => entries.push({
         label: loc("MULTIATTACK.Context.Target", { name: target.name }), icon: "fa-solid fa-bullseye", group: "target",
-        visible: t => editable() && (sys().rows[rowOf(t)]?.target !== i),
+        visible: t => manager() && (sys().rows[rowOf(t)]?.target !== i),
         onClick: (e, t) => sys().setTarget(rowOf(t), i)
       }));
       entries.push(
@@ -717,10 +741,10 @@ export function createMessageDataClass() {
         { label: "MULTIATTACK.Context.ApplyHalfHealing", icon: "fa-solid fa-heart-half-stroke", group: "apply",
           ...apply(-0.5) },
         { label: "MULTIATTACK.Context.Undo", icon: "fa-solid fa-rotate-left", group: "apply",
-          visible: t => editable() && (applicationOf(t)?.source === "row"),
+          visible: t => manager() && (applicationOf(t)?.source === "row"),
           onClick: (e, t) => sys().undoApplication(applicationOf(t)?.id) },
         { label: "MULTIATTACK.Context.UndoTotal", icon: "fa-solid fa-rotate-left", group: "apply",
-          visible: t => editable() && (applicationOf(t)?.source === "tray"),
+          visible: t => manager() && (applicationOf(t)?.source === "tray"),
           onClick: (e, t) => sys().undoApplication(applicationOf(t)?.id) }
       );
       return entries;
@@ -733,6 +757,7 @@ export function createMessageDataClass() {
     /** @this {MultiAttackMessageData} */
     static #onToggleHit(event, target) {
       event.stopPropagation();
+      if ( !this.canManage ) return;
       return this.setHit(Number(target.closest("[data-row]").dataset.row));
     }
 
