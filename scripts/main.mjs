@@ -2,6 +2,7 @@ import { MESSAGE_TYPE, MODULE_ID, TEMPLATES, TRAY_TAG, HARD_MAX_ATTACKS, loc } f
 import { createMessageDataClass } from "./message-data.mjs";
 import { defineDamageTray } from "./damage-tray.mjs";
 import { canMultiAttack, getAttackActivities, openMultiAttack } from "./dialog.mjs";
+import { SPELL_RULES } from "./spell-rules.mjs";
 import { performMultiAttack } from "./roller.mjs";
 
 /* -------------------------------------------- */
@@ -28,7 +29,9 @@ Hooks.once("init", () => {
     /** Roll without dialog: api.roll(activity, { assignments: [0, 0, null], advantageMode: 1 }). */
     roll: performMultiAttack,
     canMultiAttack,
-    getAttackActivities
+    getAttackActivities,
+    /** Spells with several attacks of their own, by identifier: api.spellRules["my-spell"] = { count: ({ scaling }) => 2 }. */
+    spellRules: SPELL_RULES
   };
 });
 
@@ -89,7 +92,8 @@ Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
 
 // Individual activity rows (e.g. an item with several attack activities).
 Hooks.on("dnd5e.getItemActivityContext", (activity, target, menuItems) => {
-  if ( (activity?.type !== "attack") || !canMultiAttack(activity.item) ) return;
+  if ( !activity?.item || !canMultiAttack(activity.item) ) return;
+  if ( !getAttackActivities(activity.item).some(a => a.id === activity.id) ) return;
   menuItems.push(menuEntry(() => openMultiAttack(activity)));
 });
 

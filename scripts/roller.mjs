@@ -88,7 +88,9 @@ export async function performMultiAttack(activity, config) {
 
   // Native roll config builder, plus the choices made in the attack roll dialog.
   const { advantageMode, situational } = config;
-  const nativeBuild = rollActivity._buildAttackConfig.bind(rollActivity);
+  // Spells without attack rolls (Magic Missile) only roll damage: every hit is automatic.
+  const damageOnly = rollActivity.type !== "attack";
+  const nativeBuild = rollActivity._buildAttackConfig?.bind(rollActivity);
   const buildConfig = (process, rollConfig, formData, index) => {
     nativeBuild(process, rollConfig, formData, index);
     if ( situational ) {
@@ -112,7 +114,8 @@ export async function performMultiAttack(activity, config) {
     const ammoItem = config.ammunition ? actor?.items.get(config.ammunition) : undefined;
 
     let attack;
-    if ( (index === 0) && config.firstRoll ) attack = config.firstRoll;
+    if ( damageOnly ) attack = null;
+    else if ( (index === 0) && config.firstRoll ) attack = config.firstRoll;
     else {
       const attackConfig = {
         target: Number.isInteger(target) ? (targets[target]?.ac ?? undefined) : undefined
@@ -126,19 +129,19 @@ export async function performMultiAttack(activity, config) {
       }, { create: false }));
       attack = attackRolls?.[0];
     }
-    if ( !attack ) {
+    if ( !attack && !damageOnly ) {
       ui.notifications.warn(loc("MULTIATTACK.Warning.Cancelled", { n: index + 1 }));
       break;
     }
-    const { ability, ammunition, attackMode, mastery } = attack.options;
+    const { ability, ammunition, attackMode, mastery } = attack?.options ?? {};
     summary = { ability, ammunition, attackMode, mastery, ammoItem };
 
-    const isCritical = attack.isCritical === true;
+    const isCritical = attack?.isCritical === true;
     const damageRolls = await once(index, () => rollActivity.rollDamage({
       isCritical, ability, ammunition: ammoItem, attackMode
     }, { configure: false }, { create: false })) ?? [];
 
-    const attackIndex = rolls.push(attack) - 1;
+    const attackIndex = attack ? rolls.push(attack) - 1 : null;
     const damageIndices = damageRolls.map(r => rolls.push(r) - 1);
     rows.push({
       attack: attackIndex,

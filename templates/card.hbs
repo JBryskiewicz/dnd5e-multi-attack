@@ -40,7 +40,7 @@
 {{/if}}
 
 {{!-- Retroactive roll mode for all attacks --}}
-{{#if canEdit}}
+{{#if canEdit}}{{#if hasAttacks}}
 <section class="icon-row mam-modes">
     <i class="fa-fw fa-solid fa-dice-d20" aria-label="{{ localize "MULTIATTACK.Card.RollMode" }}"
        data-tooltip="{{ localize "MULTIATTACK.Card.RollMode" }}"></i>
@@ -51,7 +51,7 @@
         {{/each}}
     </div>
 </section>
-{{/if}}
+{{/if}}{{/if}}
 
 {{!-- One row per attack: # | to hit | damage | crit | apply --}}
 <div class="mam-rows">
@@ -91,14 +91,14 @@
         </div>
 
         {{#if @root.canEdit}}
-        {{#if damage}}
+        {{#if damage}}{{#if hasAttack}}
         <button type="button" class="icon mam-crit" data-action="mamToggleCrit" aria-pressed="{{ critical }}"
                 {{ disabled blocked }}
                 data-tooltip="{{ localize "MULTIATTACK.Card.ToggleCritical" }}"
                 aria-label="{{ localize "MULTIATTACK.Card.ToggleCritical" }}">
             <i class="fa-solid fa-bolt" inert></i>
         </button>
-        {{/if}}
+        {{/if}}{{/if}}
         {{/if}}
 
         {{#if @root.canManage}}

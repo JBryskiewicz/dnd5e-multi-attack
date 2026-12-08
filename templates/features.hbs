@@ -44,6 +44,14 @@
             </select>
         </div>
         {{/if}}
+        {{#if showConcentration}}
+        <div class="mam-feature-rider mam-feature-conc">
+            <label>
+                <span>{{ localize "MULTIATTACK.Features.StartConcentration" }}</span>
+                <input type="checkbox" data-feature-conc="{{ index }}" {{ checked startConcentration }}>
+            </label>
+        </div>
+        {{/if}}
         {{#if riderModes}}
         <div class="mam-feature-rider">
             <span data-tooltip="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">

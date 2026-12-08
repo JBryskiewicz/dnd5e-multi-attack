@@ -20,6 +20,8 @@ import { HARD_MAX_ATTACKS, loc } from "./constants.mjs";
  * @property {number} [scaling]        Spells only: levels above the spell's level (upcasting), for its damage.
  * @property {"active"|"onHit"} [spellKind]  Spells only: active for a duration (Hunter's Mark) or cast on a hit (Smite).
  * @property {CastOption[]} [castOptions]    Spells only, dialog: the ways to pay for it.
+ * @property {boolean} [concentration]       Spells only: the spell requires concentration.
+ * @property {boolean} [startConcentration]  Spells only: begin concentration when it is cast now (slot or free casting).
  */
 
 /**
@@ -122,12 +124,15 @@ export function describeFeature(item, activityId) {
   if ( casting ) {
     feature.spellKind = casting.kind;
     feature.castOptions = castOptions(item, casting);
+    feature.concentration = !!(item.system.properties?.has?.("concentration") || item.system.duration?.concentration);
+    feature.startConcentration = feature.concentration;
     const firstAvailable = value => feature.castOptions.find(o => (o.value === value)
       || ((value === "slot") && !["none", "free"].includes(o.value) && (o.available > 0)));
-    // Active spells (Hunter's Mark) were usually cast before. On-hit spells (Smites) are cast now: lowest slot.
+    // Active spells (Hunter's Mark) were usually cast before. On-hit spells (Smites) are cast now: a free casting
+    // first when the spell has some left, otherwise the lowest slot.
+    const freeCasting = feature.castOptions.find(o => (o.value === "free") && (o.available > 0));
     const choice = (casting.kind === "active") ? firstAvailable("none")
-      : (firstAvailable("slot") ?? feature.castOptions.find(o => (o.value === "free") && (o.available > 0))
-        ?? firstAvailable("none"));
+      : (freeCasting ?? firstAvailable("slot") ?? firstAvailable("none"));
     setCast(feature, choice.value);
     feature.riderMode = damageActivity(item) ? ((casting.kind === "active") ? "every" : "uses") : null;
   }
@@ -385,6 +390,9 @@ export async function spendFeatures(actor, features=[]) {
   const entries = [];
   for ( const feature of features ) {
     const { spent, deltas } = await spendFeature(actor, feature);
+    const startConcentration = !!(feature.concentration && feature.startConcentration && feature.slot
+      && (feature.slot !== "none"));
+    const concentration = (startConcentration && spent) ? await beginSpellConcentration(actor, feature.uuid) : null;
     if ( feature.limited && (spent < feature.uses) ) {
       ui.notifications.warn(loc("MULTIATTACK.Features.NotEnough", {
         name: feature.name, spent, wanted: feature.uses
@@ -401,10 +409,39 @@ export async function spendFeatures(actor, features=[]) {
       refunded: false,
       riderMode: feature.riderMode ?? null,
       slot: feature.slot ?? null,
-      scaling: feature.scaling ?? 0
+      scaling: feature.scaling ?? 0,
+      startConcentration,
+      concentration
     });
   }
   return entries;
+}
+
+/**
+ * Begin concentration on a spell cast with a Multi Attack. Like casting it normally, this replaces the oldest
+ * concentration when the actor is already concentrating on as many effects as allowed.
+ * @param {Actor5e} actor
+ * @param {string} uuid  The spell's uuid.
+ * @returns {Promise<string|null>}  Id of the concentration effect.
+ */
+export async function beginSpellConcentration(actor, uuid) {
+  const item = await fromUuid(uuid);
+  const activity = spellCasting(item)?.castActivity ?? item?.system.activities?.contents?.[0];
+  if ( !activity || (typeof actor?.beginConcentrating !== "function") ) return null;
+  const effects = Array.from(actor.concentration?.effects ?? []);
+  const limit = actor.system.attributes?.concentration?.limit ?? 1;
+  if ( effects.length && (effects.length >= limit) ) await actor.endConcentration(effects[0]);
+  const effect = await actor.beginConcentrating(activity);
+  return effect?.id ?? null;
+}
+
+/**
+ * End a concentration started by a Multi Attack, if it still exists.
+ * @param {Actor5e} actor
+ * @param {string|null} effectId
+ */
+export async function endSpellConcentration(actor, effectId) {
+  if ( effectId && actor?.effects.get(effectId) ) await actor.endConcentration(effectId);
 }
 
 /* -------------------------------------------- */
@@ -433,6 +470,7 @@ export function featuresContext(state) {
         disabled: (o.available === 0) && (o.value !== f.slot)
       })) ?? null,
       showStepper: f.limited && !((f.spellKind === "active") && f.castOptions),
+      showConcentration: !!(f.concentration && f.slot && (f.slot !== "none")),
       riderModes: f.riderMode ? RIDER_MODES.map(value => ({
         value, selected: value === f.riderMode, label: loc(`MULTIATTACK.Features.Rider.${value}`)
       })) : null,
@@ -481,6 +519,12 @@ export function wireFeatures(app, state) {
   // Changes in this part never concern the roll configuration.
   for ( const type of ["change", "input"] ) part.addEventListener(type, event => {
     event.stopPropagation();
+    const concentration = event.target.closest("input[data-feature-conc]");
+    if ( concentration ) {
+      const feature = state.list[Number(concentration.dataset.featureConc)];
+      if ( feature ) feature.startConcentration = concentration.checked;
+      return;
+    }
     const cast = event.target.closest("select[data-feature-cast]");
     if ( cast ) {
       const feature = state.list[Number(cast.dataset.featureCast)];

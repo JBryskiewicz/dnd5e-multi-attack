@@ -1,6 +1,8 @@
 import { MODULE_ID, TEMPLATES, loc } from "./constants.mjs";
 import { preserveDice, setAdvantageMode, showDice, withoutAutoAnimations } from "./roll-utils.mjs";
-import { damageActivity, refundDeltas, riderLimit, spendFeature } from "./features.mjs";
+import {
+  beginSpellConcentration, damageActivity, endSpellConcentration, refundDeltas, riderLimit, spendFeature
+} from "./features.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
 
 /**
@@ -16,7 +18,7 @@ export function createMessageDataClass() {
 
   /**
    * @typedef MultiAttackRow
-   * @property {number} attack          Index of the attack (D20) roll in the message's rolls.
+   * @property {number|null} attack     Index of the attack (D20) roll in the message's rolls. Null: automatic hit.
    * @property {number[]} damage        Indices of the normal damage rolls (may be empty until needed).
    * @property {number[]} critDamage    Indices of the critical damage rolls (may be empty until needed).
    * @property {"crit"|"normal"|null} critical  Manual critical override.
@@ -54,7 +56,8 @@ export function createMessageDataClass() {
           }, { required: false })
         }, { required: false }),
         rows: new ArrayField(new SchemaField({
-          attack: new NumberField({ integer: true, min: 0, nullable: false, required: true }),
+          // Null for hits without an attack roll (Magic Missile).
+          attack: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
           damage: indices(),
           critDamage: indices(),
           critical: new StringField({ choices: ["crit", "normal"], blank: false, initial: null, nullable: true }),
@@ -78,7 +81,9 @@ export function createMessageDataClass() {
           refunded: new BooleanField(),
           riderMode: new StringField({ choices: ["once", "uses", "every"], blank: false, initial: null, nullable: true }),
           slot: new StringField({ blank: false, initial: null, nullable: true }),
-          scaling: new NumberField({ integer: true, min: 0, initial: 0 })
+          scaling: new NumberField({ integer: true, min: 0, initial: 0 }),
+          startConcentration: new BooleanField(),
+          concentration: new StringField({ blank: false, initial: null, nullable: true })
         })),
         applied: new ArrayField(new SchemaField({
           id: new StringField({ blank: false, required: true }),
@@ -170,7 +175,7 @@ export function createMessageDataClass() {
      * @returns {D20Roll|undefined}
      */
     getAttackRoll(row) {
-      return this.parent.rolls[row.attack];
+      return Number.isInteger(row?.attack) ? this.parent.rolls[row.attack] : undefined;
     }
 
     /**
@@ -181,7 +186,7 @@ export function createMessageDataClass() {
      */
     isRowCritical(row, rolls=this.parent.rolls) {
       if ( row.critical ) return row.critical === "crit";
-      return rolls[row.attack]?.isCritical === true;
+      return Number.isInteger(row.attack) && (rolls[row.attack]?.isCritical === true);
     }
 
     /**
@@ -255,7 +260,8 @@ export function createMessageDataClass() {
       if ( row.voided ) return { auto: null, hit: false, manual: false, state: "void" };
       const roll = this.getAttackRoll(row);
       let auto = null;
-      if ( roll ) {
+      if ( row.attack === null ) auto = true; // No attack roll: an automatic hit (Magic Missile).
+      else if ( roll ) {
         if ( roll.isFumble ) auto = false;
         else if ( roll.isCritical ) auto = true;
         else {
@@ -699,6 +705,9 @@ export function createMessageDataClass() {
       try {
         if ( !feature.refunded ) {
           await refundDeltas(actor, feature.deltas);
+          // Taking back the cast also ends the concentration it started.
+          await endSpellConcentration(actor, feature.concentration);
+          feature.concentration = null;
           feature.refunded = true;
         } else {
           const result = await spendFeature(actor, { ...feature });
@@ -711,6 +720,7 @@ export function createMessageDataClass() {
           }
           feature.deltas = result.deltas;
           feature.refunded = false;
+          if ( feature.startConcentration ) feature.concentration = await beginSpellConcentration(actor, feature.uuid);
         }
         await this.parent.update({ "system.features": features });
       } finally {
@@ -729,7 +739,7 @@ export function createMessageDataClass() {
       const canEdit = this.canEdit && !isPrivate;
       const canManage = this.canManage && !isPrivate;
       const ADV = CONFIG.Dice.D20Roll.ADV_MODE;
-      const context = { isPrivate, canEdit, canManage };
+      const context = { isPrivate, canEdit, canManage, hasAttacks: this.rows.some(r => Number.isInteger(r.attack)) };
 
       // Header, mastery & properties (same as the native attack card).
       const item = this.parent.getAssociatedItem();
@@ -808,7 +818,9 @@ export function createMessageDataClass() {
           voided,
           state: showState ? evaluation.state : "",
           tooltip: tooltip.join("<br>"),
-          attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState }) : "",
+          attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState })
+            : `<span class="mam-auto-hit">${loc("MULTIATTACK.Card.AutoHit")}</span>`,
+          hasAttack: !!roll,
           advantage: advantageMode === ADV.ADVANTAGE ? "advantage" : advantageMode === ADV.DISADVANTAGE ? "disadvantage" : "",
           critical,
           damage: damageRolls.length ? this.#prepareDamage(damageRolls, { isPrivate, critical }) : null,
@@ -872,6 +884,7 @@ export function createMessageDataClass() {
             lines.push(loc("MULTIATTACK.Card.CastSlot", { level }));
             cast = `L${level}`;
           }
+          if ( feature.startConcentration && !feature.refunded ) lines.push(loc("MULTIATTACK.Card.Concentration"));
         }
         const attacks = this.rows.map((row, i) => (row.riders ?? []).some(r => r.feature === index) ? i + 1 : null)
           .filter(n => n !== null);
@@ -989,14 +1002,15 @@ export function createMessageDataClass() {
       const manager = () => game.user.isGM;
       const isVoided = target => !!rowAt(target)?.voided;
       const active = target => !isVoided(target);
-      const canCrit = target => hasDamage(target) && !applicationOf(target) && isHit(target);
+      const hasAttackRoll = target => Number.isInteger(rowAt(target)?.attack);
+      const canCrit = target => hasAttackRoll(target) && hasDamage(target) && !applicationOf(target) && isHit(target);
       const canApply = target => manager() && canCrit(target);
       const modeOf = target => sys().getAttackRoll(rowAt(target))?.options.advantageMode ?? ADV.NORMAL;
 
       const entries = [
         // Roll mode: Advantage / Normal / Disadvantage.
         { label: "MULTIATTACK.Context.RollMode", icon: "fa-solid fa-dice-d20", group: "roll",
-          visible: t => editable() && active(t),
+          visible: t => editable() && active(t) && hasAttackRoll(t),
           submenu: t => [
             ["MULTIATTACK.Context.Advantage", "fa-solid fa-angles-up", ADV.ADVANTAGE],
             ["MULTIATTACK.Context.Normal", "fa-solid fa-dice-d20", ADV.NORMAL],

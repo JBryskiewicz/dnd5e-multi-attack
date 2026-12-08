@@ -1,14 +1,20 @@
 import { HARD_MAX_ATTACKS, MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
 import { performMultiAttack, resolveUsage } from "./roller.mjs";
 import { featuresContext, wireFeatures } from "./features.mjs";
+import { spellCount, spellRule } from "./spell-rules.mjs";
 
 /**
- * Attack activities of an item.
+ * Activities Multi Attack can roll: attack activities, plus the damage activity of spells that hit several times
+ * without an attack roll (Magic Missile, see spell-rules.mjs).
  * @param {Item5e} item
- * @returns {AttackActivity[]}
+ * @returns {Activity[]}
  */
 export function getAttackActivities(item) {
-  return item?.system?.activities?.getByType?.("attack") ?? [];
+  const activities = item?.system?.activities;
+  if ( !activities?.getByType ) return [];
+  const attacks = activities.getByType("attack");
+  if ( spellRule(item)?.damageOnly ) attacks.push(...activities.getByType("damage"));
+  return attacks;
 }
 
 /**
@@ -215,9 +221,34 @@ function dialogClasses() {
     async _preparePartContext(partId, context, options) {
       context = await super._preparePartContext(partId, context, options);
       if ( partId === "multiAttack" ) {
+        this.#applySpellCount();
         context.ma = { ...countContext(this.options.multiAttack, this.#get), boxed: true };
       }
       return context;
+    }
+
+    /**
+     * Spells with several attacks (Scorching Ray, Magic Missile): follow the cast level, unless the number was changed
+     * by hand.
+     */
+    #applySpellCount() {
+      const state = this.options.multiAttack;
+      if ( !state?.item || !spellRule(state.item) ) return;
+      const auto = Math.min(spellCount(state.item, this.config.scaling || 0), state.max);
+      const set = (name, value) => foundry.utils.setProperty(this.config, name, value);
+      const n = state.targets.length;
+      if ( n > 1 ) {
+        const split = distribute(Math.max(auto, n), n);
+        const current = state.targets.map((_, i) => this.#get(`multiAttack.target${i}`));
+        const untouched = current.every(v => v === undefined)
+          || (state.lastAuto && current.every((v, i) => Number(v) === state.lastAuto[i]));
+        if ( untouched ) split.forEach((v, i) => set(`multiAttack.target${i}`, v));
+        state.lastAuto = split;
+      } else {
+        const current = this.#get("multiAttack.count");
+        if ( (current === undefined) || (Number(current) === state.lastAuto) ) set("multiAttack.count", auto);
+        state.lastAuto = auto;
+      }
     }
 
     /** @inheritDoc */
@@ -240,7 +271,8 @@ function dialogClasses() {
     /** @inheritDoc */
     async _prepareContext(options) {
       const context = await super._prepareContext(options);
-      context.activities = context.activities.filter(a => this.item.system.activities.get(a.id)?.type === "attack");
+      const allowed = new Set(getAttackActivities(this.item).map(a => a.id));
+      context.activities = context.activities.filter(a => allowed.has(a.id));
       return context;
     }
   }
@@ -283,7 +315,7 @@ function buildAssignments(state, chosen={}) {
  * @returns {Promise<ChatMessage|null>}
  */
 export async function openMultiAttack(subject, { config={}, configure=true }={}) {
-  const isActivity = subject?.type === "attack" && subject?.item;
+  const isActivity = !!subject?.item && !!subject?.type && (subject.documentName !== "Item");
   const item = isActivity ? subject.item : subject;
   const activities = getAttackActivities(item).filter(a => a.canUse !== false);
   if ( !activities.length ) {
@@ -304,10 +336,12 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
   const targets = TargetsField.getDescriptors();
   const max = maxAttacks();
-  const count = Math.clamp(config.count ?? item.getFlag(MODULE_ID, "count") ?? 2, 1, max);
+  // Spells with several attacks of their own (Eldritch Blast, Scorching Ray...) count them; others remember the last.
+  const ruled = !!spellRule(item);
+  const count = Math.clamp(config.count ?? (ruled ? spellCount(item, 0) : item.getFlag(MODULE_ID, "count")) ?? 2, 1, max);
   /** @type {CountState} */
   const state = {
-    count, max, targets,
+    count, max, targets, item: ruled ? item : null,
     perTarget: targets.length > 1 ? distribute(Math.max(count, targets.length), targets.length) : []
   };
   const use = config.use ?? isLimited(item, activity);
@@ -333,6 +367,13 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   }
   const { rollActivity, origin, scaling } = resolveUsage(activity, usage);
 
+  // Spells without attack rolls (Magic Missile): every hit rolls its damage, no attack roll dialog.
+  if ( activity.type !== "attack" ) {
+    const assignments = buildAssignments(state, chosen ?? { count: spellCount(item, scaling) ?? count });
+    if ( !assignments.length ) return null;
+    return performMultiAttack(rollActivity, { assignments, targets, origin, scaling });
+  }
+
   // 2. Native attack roll dialog. Its roll is the first attack; the number of attacks is asked here unless the
   //    usage dialog already did.
   const { MultiAttackRollDialog } = dialogClasses();
@@ -354,7 +395,8 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const first = assignments[0];
   firstRoll.options.target = Number.isInteger(first) ? (targets[first]?.ac ?? undefined) : undefined;
 
-  if ( item.isOwner && (item.getFlag(MODULE_ID, "count") !== assignments.length) && item.actor?.items.has(item.id) ) {
+  if ( !ruled && item.isOwner && (item.getFlag(MODULE_ID, "count") !== assignments.length)
+    && item.actor?.items.has(item.id) ) {
     await item.setFlag(MODULE_ID, "count", assignments.length);
   }
 
