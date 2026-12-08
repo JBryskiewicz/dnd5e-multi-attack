@@ -1,0 +1,40 @@
+<fieldset class="multi-attack-features">
+    <legend>{{ localize "MULTIATTACK.Features.Title" }}</legend>
+
+    {{#each mf.list}}
+    <div class="form-group mam-feature" data-feature-index="{{ index }}">
+        <label data-tooltip="{{ tooltip }}">
+            <img src="{{ img }}" alt="">
+            <span>{{ name }}</span>
+        </label>
+        <div class="form-fields">
+            {{#if limited}}
+            <div class="mam-stepper">
+                <button type="button" class="mam-step" data-feature-action="decrease"
+                        aria-label="{{ localize "MULTIATTACK.Features.Decrease" }}">
+                    <i class="fa-solid fa-minus" inert></i>
+                </button>
+                <input type="number" value="{{ uses }}" min="1" max="{{ max }}" step="1" data-feature="{{ index }}"
+                       aria-label="{{ localize "MULTIATTACK.Features.Uses" }}">
+                <button type="button" class="mam-step" data-feature-action="increase"
+                        aria-label="{{ localize "MULTIATTACK.Features.Increase" }}">
+                    <i class="fa-solid fa-plus" inert></i>
+                </button>
+            </div>
+            {{else}}
+            <span class="mam-feature-mention">{{ localize "MULTIATTACK.Features.MentionOnly" }}</span>
+            {{/if}}
+            <button type="button" class="mam-step mam-feature-remove" data-feature-action="remove"
+                    data-tooltip="{{ localize "MULTIATTACK.Features.Remove" }}"
+                    aria-label="{{ localize "MULTIATTACK.Features.Remove" }}">
+                <i class="fa-solid fa-xmark" inert></i>
+            </button>
+        </div>
+    </div>
+    {{/each}}
+
+    <div class="mam-drop-zone" data-feature-drop>
+        <i class="fa-solid fa-hand-pointer" inert></i>
+        <span>{{ localize "MULTIATTACK.Features.Drop" }}</span>
+    </div>
+</fieldset>

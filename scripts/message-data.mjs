@@ -1,5 +1,6 @@
 import { MODULE_ID, TEMPLATES, loc } from "./constants.mjs";
 import { preserveDice, setAdvantageMode, showDice, withoutAutoAnimations } from "./roll-utils.mjs";
+import { refundDeltas, spendFeature } from "./features.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -7,7 +8,9 @@ import { preserveDice, setAdvantageMode, showDice, withoutAutoAnimations } from 
  */
 export function createMessageDataClass() {
   const { RollMessageData } = dnd5e.dataModels.chatMessage;
-  const { ArrayField, DocumentIdField, NumberField, SchemaField, SetField, StringField } = foundry.data.fields;
+  const {
+    ArrayField, BooleanField, DocumentIdField, NumberField, ObjectField, SchemaField, SetField, StringField
+  } = foundry.data.fields;
   const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
   /**
@@ -18,6 +21,7 @@ export function createMessageDataClass() {
    * @property {"crit"|"normal"|null} critical  Manual critical override.
    * @property {"hit"|"miss"|null} hit  Manual hit/miss override.
    * @property {number|null} target     Index into `targets` this attack is aimed at.
+   * @property {boolean} voided         The attack was taken back (e.g. its feature was refunded): no hit, no damage.
    */
 
   class MultiAttackMessageData extends RollMessageData {
@@ -46,7 +50,18 @@ export function createMessageDataClass() {
           critDamage: indices(),
           critical: new StringField({ choices: ["crit", "normal"], blank: false, initial: null, nullable: true }),
           hit: new StringField({ choices: ["hit", "miss"], blank: false, initial: null, nullable: true }),
-          target: new NumberField({ integer: true, min: 0, initial: null, nullable: true })
+          target: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
+          voided: new BooleanField({ initial: false })
+        })),
+        features: new ArrayField(new SchemaField({
+          uuid: new StringField({ blank: false, required: true }),
+          activity: new StringField({ blank: false, initial: null, nullable: true }),
+          name: new StringField(),
+          img: new StringField(),
+          limited: new BooleanField(),
+          uses: new NumberField({ integer: true, min: 0, initial: 0 }),
+          deltas: new ObjectField(),
+          refunded: new BooleanField()
         })),
         applied: new ArrayField(new SchemaField({
           id: new StringField({ blank: false, required: true }),
@@ -74,6 +89,7 @@ export function createMessageDataClass() {
         mamToggleHit: MultiAttackMessageData.#onToggleHit,
         mamToggleCrit: MultiAttackMessageData.#onToggleCrit,
         mamApply: MultiAttackMessageData.#onApply,
+        mamRefund: MultiAttackMessageData.#onRefund,
         mamRollMode: MultiAttackMessageData.#onRollMode
       }
     }, { inplace: false }));
@@ -169,9 +185,10 @@ export function createMessageDataClass() {
      * @param {MultiAttackRow} row
      * @param {object} [options]
      * @param {boolean} [options.reveal]  May target AC be used? Defaults to displayResult.
-     * @returns {{ auto: boolean|null, hit: boolean, manual: boolean, state: "hit"|"miss"|"unknown" }}
+     * @returns {{ auto: boolean|null, hit: boolean, manual: boolean, state: "hit"|"miss"|"unknown"|"void" }}
      */
     evaluateRow(row, { reveal=this.displayResult }={}) {
+      if ( row.voided ) return { auto: null, hit: false, manual: false, state: "void" };
       const roll = this.getAttackRoll(row);
       let auto = null;
       if ( roll ) {
@@ -501,6 +518,75 @@ export function createMessageDataClass() {
       });
     }
 
+    /**
+     * Void an attack (take it back) or restore it. A voided row has no hit, no damage and no total.
+     * Damage already applied with this row alone is undone first (GM only); damage applied with the total must be
+     * undone from the tray.
+     * @param {number} index
+     * @param {boolean} voided
+     */
+    async setVoided(index, voided) {
+      if ( !this.canEdit ) {
+        ui.notifications.warn("MULTIATTACK.Warning.NoPermission", { localize: true });
+        return;
+      }
+      if ( !this.rows[index] ) return;
+      const application = this.getRowApplication(index);
+      if ( voided && application ) {
+        if ( application.source === "tray" ) {
+          ui.notifications.warn("MULTIATTACK.Warning.VoidTray", { localize: true });
+          return;
+        }
+        if ( !this.#checkManage() ) return;
+        await this.undoApplication(application.id);
+      }
+      return this.modify(async rows => {
+        if ( rows[index] ) rows[index].voided = !!voided;
+      });
+    }
+
+    /**
+     * Refund the uses an attached feature spent with this card, or spend them again after a refund.
+     * @param {number} index
+     */
+    async toggleFeatureRefund(index) {
+      if ( !this.canEdit ) {
+        ui.notifications.warn("MULTIATTACK.Warning.NoPermission", { localize: true });
+        return;
+      }
+      if ( this.#busy ) return;
+      const features = foundry.utils.deepClone(this._source.features ?? []);
+      const feature = features[index];
+      if ( !feature?.limited || !feature.uses ) return;
+      const item = await fromUuid(feature.uuid);
+      const actor = item?.actor;
+      if ( !actor?.isOwner ) {
+        ui.notifications.warn(loc("MULTIATTACK.Features.Missing", { name: feature.name }));
+        return;
+      }
+      this.#busy = true;
+      try {
+        if ( !feature.refunded ) {
+          await refundDeltas(actor, feature.deltas);
+          feature.refunded = true;
+        } else {
+          const result = await spendFeature(actor, { ...feature });
+          if ( result.spent < feature.uses ) {
+            await refundDeltas(actor, result.deltas);
+            ui.notifications.warn(loc("MULTIATTACK.Features.NotEnough", {
+              name: feature.name, spent: 0, wanted: feature.uses
+            }));
+            return;
+          }
+          feature.deltas = result.deltas;
+          feature.refunded = false;
+        }
+        await this.parent.update({ "system.features": features });
+      } finally {
+        this.#busy = false;
+      }
+    }
+
     /* -------------------------------------------- */
     /*  Rendering                                   */
     /* -------------------------------------------- */
@@ -540,7 +626,9 @@ export function createMessageDataClass() {
         const damageRolls = this.getDamageRolls(row);
         const target = this.targets[row.target];
         const advantageMode = roll?.options.advantageMode ?? ADV.NORMAL;
-        const showState = !isPrivate && (reveal || evaluation.manual || roll?.isCritical || roll?.isFumble);
+        const voided = evaluation.state === "void";
+        const showState = !isPrivate
+          && (voided || reveal || evaluation.manual || roll?.isCritical || roll?.isFumble);
 
         const tooltip = [loc("MULTIATTACK.Card.Index", { n: index + 1 })];
         if ( target ) {
@@ -548,12 +636,14 @@ export function createMessageDataClass() {
           const name = foundry.utils.escapeHTML(target.name ?? "");
           tooltip.push(showAC ? `${name} (${loc("DND5E.AC")} ${target.ac ?? "∞"})` : name);
         }
-        if ( showState ) {
+        if ( voided ) tooltip.push(loc("MULTIATTACK.Card.Voided"));
+        else if ( showState ) {
           tooltip.push(evaluation.state === "unknown" ? loc("MULTIATTACK.Card.Unknown")
             : loc(`MULTIATTACK.Card.${evaluation.hit ? "Hit" : "Miss"}`));
           if ( evaluation.manual ) tooltip.push(loc("MULTIATTACK.Card.Override"));
         }
-        if ( canManage ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
+        if ( canManage && !voided ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
+        if ( canEdit && voided ) tooltip.push(loc("MULTIATTACK.Card.RestoreHint"));
 
         const application = this.getRowApplication(index);
         let applied = null;
@@ -571,7 +661,10 @@ export function createMessageDataClass() {
         // A miss has no damage to apply or crit: its buttons stay disabled until the row is marked as a hit.
         // Uses the displayed evaluation, so players who may not see AC results learn nothing from the buttons.
         const missed = !applied && !evaluation.hit;
-        const blocked = applied ?? (missed ? {
+        const blocked = applied ?? (voided ? {
+          tooltip: [loc("MULTIATTACK.Card.Voided"), canEdit ? loc("MULTIATTACK.Card.RestoreHint") : ""].filterJoin("<br>"),
+          label: loc("MULTIATTACK.Card.Voided")
+        } : null) ?? (missed ? {
           tooltip: [loc("MULTIATTACK.Card.Missed"), canManage ? loc("MULTIATTACK.Card.MissedHint") : ""].filterJoin("<br>"),
           label: loc("MULTIATTACK.Card.Missed")
         } : null);
@@ -581,6 +674,7 @@ export function createMessageDataClass() {
           n: index + 1,
           applied,
           blocked,
+          voided,
           state: showState ? evaluation.state : "",
           tooltip: tooltip.join("<br>"),
           attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState }) : "",
@@ -603,7 +697,8 @@ export function createMessageDataClass() {
       if ( !isPrivate ) {
         const showAC = game.user.isGM || (dnd5e.settings.attackRollVisibility === "all");
         context.targets = this.targets.map((target, t) => {
-          const rows = this.rows.map((row, i) => ({ row, i })).filter(({ row }) => (this.targets.length === 1) || (row.target === t));
+          const rows = this.rows.map((row, i) => ({ row, i })).filter(({ row }) => !row.voided
+            && ((this.targets.length === 1) || (row.target === t)));
           const hits = rows.filter(({ i }) => evaluations[i].hit).length;
           const summary = rows.length ? (reveal ? `${hits}/${rows.length}` : `${rows.length}`) : "";
           return { ...target, showAC, hasAC: target.ac !== null, summary };
@@ -613,19 +708,37 @@ export function createMessageDataClass() {
       // Total of the damage that hit and was not applied yet.
       const hitRows = this.rows.filter((row, i) => evaluations[i].hit);
       const appliedCount = this.rows.filter((row, i) => this.getRowApplication(i)).length;
-      const allUnknown = evaluations.every(e => e.state === "unknown");
+      const activeCount = evaluations.filter(e => e.state !== "void").length;
+      const allUnknown = evaluations.every(e => ["unknown", "void"].includes(e.state));
       context.total = isPrivate ? "?" : this.rows.reduce((total, row, i) => {
         if ( !evaluations[i].hit || this.getRowApplication(i) ) return total;
         return total + this.getDamageRolls(row).reduce((t, r) => t + Math.max(0, r.total), 0);
       }, 0);
       const suffix = appliedCount ? "Applied" : "";
       context.totalLabel = (allUnknown || !reveal)
-        ? loc(`MULTIATTACK.Card.TotalUnknown${suffix}`, { count: this.rows.length, applied: appliedCount })
+        ? loc(`MULTIATTACK.Card.TotalUnknown${suffix}`, { count: activeCount, applied: appliedCount })
         : loc(`MULTIATTACK.Card.TotalHits${suffix}`, {
-          hits: hitRows.length, count: this.rows.length, applied: appliedCount
+          hits: hitRows.length, count: activeCount, applied: appliedCount
         });
       // Damage application is the GM's job: the tray is GM-only, whatever dnd5e's player tray setting says.
       context.showTray = canManage && context.attacks.some(a => a.damage);
+
+      // Attached features (Action Surge, Sneak Attack...).
+      context.featuresLabel = loc("MULTIATTACK.Card.FeaturesCount", { n: this.features.length });
+      if ( !isPrivate ) context.features = this.features.map((feature, index) => {
+        const lines = [];
+        if ( feature.limited ) lines.push(loc(feature.refunded ? "MULTIATTACK.Card.FeatureRefunded"
+          : "MULTIATTACK.Card.FeatureSpent", { n: feature.uses }));
+        return {
+          ...feature,
+          index,
+          tooltipHtml: `<section class="loading" data-uuid="${foundry.utils.escapeHTML(feature.uuid)}">`
+            + '<i class="fas fa-spinner fa-spin-pulse" inert></i></section>',
+          canRefund: canEdit && feature.limited && (feature.uses > 0),
+          refundLabel: loc(feature.refunded ? "MULTIATTACK.Card.Respend" : "MULTIATTACK.Card.Refund"),
+          status: lines.join(" ")
+        };
+      });
 
       return context;
     }
@@ -643,7 +756,7 @@ export function createMessageDataClass() {
       const context = await roll._prepareChatRenderContext({ canCrit: true, displayResult: false, isPrivate });
       const classes = new Set((context.classes ?? "").split(" ").filter(c => c));
       const special = classes.has("critical") || classes.has("fumble");
-      if ( !isPrivate && showState && !special && (evaluation.state !== "unknown") ) {
+      if ( !isPrivate && showState && !special && !["unknown", "void"].includes(evaluation.state) ) {
         classes.add(evaluation.hit ? "success" : "failure");
         context.icons ??= [];
         context.icons.push(evaluation.hit ? "fa-check" : "fa-xmark");
@@ -706,6 +819,8 @@ export function createMessageDataClass() {
       // Rolls (advantage, critical): the player who rolled the card and GMs. Outcomes (hit / miss, target,
       // damage application, undo): GMs only.
       const manager = () => game.user.isGM;
+      const isVoided = target => !!sys().rows[rowOf(target)]?.voided;
+      const active = target => !isVoided(target);
       const canCrit = target => hasDamage(target) && !applicationOf(target) && isHit(target);
       const canApply = target => manager() && canCrit(target);
       const apply = multiplier => ({
@@ -713,23 +828,31 @@ export function createMessageDataClass() {
       });
       const entries = [
         { label: "MULTIATTACK.Context.Advantage", icon: "fa-solid fa-angles-up", group: "roll",
-          visible: editable, onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.ADVANTAGE) },
+          visible: t => editable() && active(t), onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.ADVANTAGE) },
         { label: "MULTIATTACK.Context.Normal", icon: "fa-solid fa-dice-d20", group: "roll",
-          visible: editable, onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.NORMAL) },
+          visible: t => editable() && active(t), onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.NORMAL) },
         { label: "MULTIATTACK.Context.Disadvantage", icon: "fa-solid fa-angles-down", group: "roll",
-          visible: editable, onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.DISADVANTAGE) },
+          visible: t => editable() && active(t),
+          onClick: (e, t) => sys().setAdvantage([rowOf(t)], ADV.DISADVANTAGE) },
         { label: "MULTIATTACK.Context.ToggleCritical", icon: "fa-solid fa-bolt", group: "roll",
           visible: t => editable() && canCrit(t), onClick: (e, t) => sys().toggleCritical(rowOf(t)) },
         { label: "MULTIATTACK.Context.MarkHit", icon: "fa-solid fa-check", group: "hit",
-          visible: manager, onClick: (e, t) => sys().setHit(rowOf(t), "hit") },
+          visible: t => manager() && active(t), onClick: (e, t) => sys().setHit(rowOf(t), "hit") },
         { label: "MULTIATTACK.Context.MarkMiss", icon: "fa-solid fa-xmark", group: "hit",
-          visible: manager, onClick: (e, t) => sys().setHit(rowOf(t), "miss") },
+          visible: t => manager() && active(t), onClick: (e, t) => sys().setHit(rowOf(t), "miss") },
         { label: "MULTIATTACK.Context.MarkAuto", icon: "fa-solid fa-wand-magic-sparkles", group: "hit",
-          visible: t => manager() && !!sys().rows[rowOf(t)]?.hit, onClick: (e, t) => sys().setHit(rowOf(t), null) }
+          visible: t => manager() && active(t) && !!sys().rows[rowOf(t)]?.hit,
+          onClick: (e, t) => sys().setHit(rowOf(t), null) },
+        { label: "MULTIATTACK.Context.Void", icon: "fa-solid fa-ban", group: "void",
+          visible: t => editable() && active(t) && (applicationOf(t)?.source !== "tray")
+            && (!applicationOf(t) || manager()),
+          onClick: (e, t) => sys().setVoided(rowOf(t), true) },
+        { label: "MULTIATTACK.Context.Restore", icon: "fa-solid fa-rotate-left", group: "void",
+          visible: t => editable() && isVoided(t), onClick: (e, t) => sys().setVoided(rowOf(t), false) }
       ];
       if ( this.targets.length > 1 ) this.targets.forEach((target, i) => entries.push({
         label: loc("MULTIATTACK.Context.Target", { name: target.name }), icon: "fa-solid fa-bullseye", group: "target",
-        visible: t => manager() && (sys().rows[rowOf(t)]?.target !== i),
+        visible: t => manager() && active(t) && (sys().rows[rowOf(t)]?.target !== i),
         onClick: (e, t) => sys().setTarget(rowOf(t), i)
       }));
       entries.push(
@@ -758,7 +881,9 @@ export function createMessageDataClass() {
     static #onToggleHit(event, target) {
       event.stopPropagation();
       if ( !this.canManage ) return;
-      return this.setHit(Number(target.closest("[data-row]").dataset.row));
+      const index = Number(target.closest("[data-row]").dataset.row);
+      if ( this.rows[index]?.voided ) return;
+      return this.setHit(index);
     }
 
     /** @this {MultiAttackMessageData} */
@@ -773,6 +898,12 @@ export function createMessageDataClass() {
     static #onApply(event, target) {
       event.stopPropagation();
       return this.applyRowDamage(Number(target.closest("[data-row]").dataset.row), 1);
+    }
+
+    /** @this {MultiAttackMessageData} */
+    static #onRefund(event, target) {
+      event.stopPropagation();
+      return this.toggleFeatureRefund(Number(target.closest("[data-feature]").dataset.feature));
     }
 
     /** @this {MultiAttackMessageData} */

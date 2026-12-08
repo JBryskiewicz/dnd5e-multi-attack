@@ -1,5 +1,6 @@
 import { HARD_MAX_ATTACKS, MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
 import { performMultiAttack, resolveUsage } from "./roller.mjs";
+import { featuresContext, wireFeatures } from "./features.mjs";
 
 /**
  * Attack activities of an item.
@@ -144,19 +145,25 @@ function dialogClasses() {
   const { ActivityChoiceDialog, ActivityUsageDialog } = dnd5e.applications.activity;
   const template = TEMPLATES.dialog;
 
-  /** Native attack roll dialog + number of attacks below the situational bonus. */
+  /** Native attack roll dialog + number of attacks below the situational bonus + attached features. */
   class MultiAttackRollDialog extends AttackRollConfigurationDialog {
-    static DEFAULT_OPTIONS = { classes: ["multi-attack-dialog"], multiAttack: null, onMultiAttack: null };
+    static DEFAULT_OPTIONS = {
+      classes: ["multi-attack-dialog"], multiAttack: null, multiAttackFeatures: null, onMultiAttack: null
+    };
 
     static PARTS = (() => {
       const { formulas, configuration, buttons, ...rest } = AttackRollConfigurationDialog.PARTS;
-      return { formulas, multiAttack: { template }, configuration, ...rest, buttons };
+      return {
+        formulas, multiAttack: { template }, configuration, ...rest,
+        multiAttackFeatures: { template: TEMPLATES.features }, buttons
+      };
     })();
 
     /** @inheritDoc */
     _configureRenderParts(options) {
       const parts = super._configureRenderParts(options);
       if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
+      if ( !this.options.multiAttackFeatures ) delete parts.multiAttackFeatures;
       return parts;
     }
 
@@ -164,6 +171,7 @@ function dialogClasses() {
     async _preparePartContext(partId, context, options) {
       context = await super._preparePartContext(partId, context, options);
       if ( partId === "multiAttack" ) context.ma = countContext(this.options.multiAttack);
+      if ( partId === "multiAttackFeatures" ) context.mf = featuresContext(this.options.multiAttackFeatures);
       return context;
     }
 
@@ -171,6 +179,7 @@ function dialogClasses() {
     _onRender(context, options) {
       super._onRender(context, options);
       wireCount(this.element);
+      if ( this.options.multiAttackFeatures ) wireFeatures(this, this.options.multiAttackFeatures);
     }
 
     /** @inheritDoc */
@@ -182,7 +191,9 @@ function dialogClasses() {
       this.options.onMultiAttack?.({
         ...((state && (state.showCount !== false)) ? readCount(get, state) : {}),
         situational: get("roll.0.situational") ?? "",
-        rollMode: this.message.rollMode
+        rollMode: this.message.rollMode,
+        // The application clones its options: the attached features live in this copy.
+        features: this.options.multiAttackFeatures?.list ?? []
       });
       return rolls;
     }
@@ -330,6 +341,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     applicationClass: MultiAttackRollDialog,
     options: {
       multiAttack: { ...state, ...(chosen ?? {}), showCount: !chosen },
+      multiAttackFeatures: { actor: item.actor, item, list: [] },
       onMultiAttack: result => rolled = result,
       window: { title: loc("MULTIATTACK.Dialog.Title") }
     }
@@ -351,7 +363,8 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     assignments, targets, origin, scaling, firstRoll,
     ability, ammunition, attackMode, mastery, advantageMode,
     situational: rolled.situational,
-    rollMode: rolled.rollMode
+    rollMode: rolled.rollMode,
+    features: rolled.features
   });
 }
 

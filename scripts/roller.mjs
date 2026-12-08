@@ -1,5 +1,6 @@
 import { MESSAGE_TYPE, MODULE_ID, loc, setting } from "./constants.mjs";
 import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
+import { describeFeature, spendFeatures } from "./features.mjs";
 
 /**
  * @typedef MultiAttackConfig
@@ -17,7 +18,32 @@ import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
  * @property {number} [scaling]             Scaling of that usage.
  * @property {D20Roll} [firstRoll]          Already evaluated first attack (from the attack roll dialog).
  * @property {TargetDescriptor5e[]} [targets]  Targets captured when the dialog opened.
+ * @property {(import("./features.mjs").AttachedFeature|{uuid: string, uses?: number}|string)[]} [features]
+ *   Features attached to the attack. Their uses are spent (without a usage card) and shown on the card.
  */
+
+/**
+ * Normalize attached features given through the API (uuid strings or partial objects).
+ * @param {Actor5e} actor
+ * @param {Array} features
+ * @returns {Promise<import("./features.mjs").AttachedFeature[]>}
+ */
+async function normalizeFeatures(actor, features=[]) {
+  const list = [];
+  for ( const entry of features ) {
+    const data = typeof entry === "string" ? { uuid: entry } : entry;
+    if ( ("limited" in data) && ("name" in data) ) {
+      list.push(data);
+      continue;
+    }
+    const item = await fromUuid(data.uuid);
+    if ( !item || (item.actor !== actor) ) continue;
+    const feature = describeFeature(item, data.activity);
+    if ( feature.limited && (data.uses !== undefined) ) feature.uses = Math.max(1, Number(data.uses) || 1);
+    list.push(feature);
+  }
+  return list;
+}
 
 /**
  * The activity to roll with after a (possibly upcast) usage.
@@ -123,6 +149,9 @@ export async function performMultiAttack(activity, config) {
   }
   if ( !rows.length ) return null;
 
+  // Attached features: spend their uses now that the attacks were rolled.
+  const features = await spendFeatures(actor, await normalizeFeatures(actor, config.features));
+
   // Damage application options (resistance bypasses etc.) from the activity's damage configuration.
   let applicationOptions;
   try {
@@ -154,7 +183,8 @@ export async function performMultiAttack(activity, config) {
       mode: summary.attackMode ?? null,
       scaling,
       applicationOptions,
-      rows
+      rows,
+      features
     },
     flags: {}
   };

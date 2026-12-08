@@ -3,6 +3,7 @@ export const MESSAGE_TYPE = `${MODULE_ID}.multiattack`;
 export const TEMPLATES = {
   card: `modules/${MODULE_ID}/templates/card.hbs`,
   dialog: `modules/${MODULE_ID}/templates/dialog.hbs`,
+  features: `modules/${MODULE_ID}/templates/features.hbs`,
   rollCompact: "systems/dnd5e/templates/chat/parts/roll-compact.hbs"
 };
 export const TRAY_TAG = "multi-attack-damage-application";

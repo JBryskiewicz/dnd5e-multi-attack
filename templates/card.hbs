@@ -131,3 +131,46 @@
 {{#if showTray}}
 <multi-attack-damage-application class="dnd5e2"></multi-attack-damage-application>
 {{/if}}
+
+{{!-- Attached features: a collapsible tray at the bottom, like the native Apply tray --}}
+{{#if features.length}}
+<div class="dnd5e2 mam-features-wrap">
+    <div class="card-tray mam-features-tray collapsible">
+        <label class="roboto-upper">
+            <i class="fa-solid fa-bolt-lightning" inert></i>
+            <span>{{ featuresLabel }}</span>
+            <i class="fa-solid fa-caret-down" inert></i>
+        </label>
+        <div class="collapsible-content">
+            <div class="wrapper">
+                <ul class="unlist mam-feature-list">
+                    {{#each features}}
+                    <li class="mam-feature {{#if refunded}}refunded{{/if}}" data-feature="{{ index }}">
+                        <a class="content-link mam-feature-link" draggable="true" data-link data-uuid="{{ uuid }}"
+                           data-tooltip-html="{{ tooltipHtml }}"
+                           data-tooltip-class="dnd5e2 dnd5e-tooltip item-tooltip document-tooltip"
+                           data-tooltip-direction="LEFT">
+                            <img src="{{ img }}" alt="">
+                            <span class="mam-feature-name">{{ name }}</span>
+                        </a>
+                        <span class="mam-feature-end">
+                            {{#if limited}}
+                            <span class="mam-feature-uses" data-tooltip="{{ status }}">×{{ uses }}</span>
+                            {{/if}}
+                            {{#if canRefund}}
+                            <button type="button" class="mam-refund" data-action="mamRefund"
+                                    aria-pressed="{{ refunded }}" data-tooltip="{{ refundLabel }}"
+                                    aria-label="{{ refundLabel }}">
+                                <i class="fa-solid {{#if refunded}}fa-arrow-rotate-right{{else}}fa-arrow-rotate-left{{/if}}" inert></i>
+                                <span>{{ refundLabel }}</span>
+                            </button>
+                            {{/if}}
+                        </span>
+                    </li>
+                    {{/each}}
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{{/if}}
