@@ -1,6 +1,6 @@
 import { MESSAGE_TYPE, MODULE_ID, loc, setting } from "./constants.mjs";
 import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
-import { describeFeature, spendFeatures } from "./features.mjs";
+import { describeFeature, setCast, spendFeatures } from "./features.mjs";
 
 /**
  * @typedef MultiAttackConfig
@@ -18,7 +18,7 @@ import { describeFeature, spendFeatures } from "./features.mjs";
  * @property {number} [scaling]             Scaling of that usage.
  * @property {D20Roll} [firstRoll]          Already evaluated first attack (from the attack roll dialog).
  * @property {TargetDescriptor5e[]} [targets]  Targets captured when the dialog opened.
- * @property {(import("./features.mjs").AttachedFeature|{uuid: string, uses?: number, riderMode?: string}|string)[]} [features]
+ * @property {(import("./features.mjs").AttachedFeature|{uuid: string, uses?: number, riderMode?: string, slot?: string}|string)[]} [features]
  *   Features attached to the attack. Their uses are spent (without a usage card) and shown on the card.
  */
 
@@ -39,8 +39,9 @@ async function normalizeFeatures(actor, features=[]) {
     const item = await fromUuid(data.uuid);
     if ( !item || (item.actor !== actor) ) continue;
     const feature = describeFeature(item, data.activity);
+    if ( feature.castOptions && data.slot ) setCast(feature, data.slot);
     if ( feature.limited && (data.uses !== undefined) ) feature.uses = Math.max(1, Number(data.uses) || 1);
-    if ( feature.riderMode && ["once", "uses", "every"].includes(data.riderMode) ) feature.riderMode = data.riderMode;
+    if ( feature.riderMode && ["uses", "every"].includes(data.riderMode) ) feature.riderMode = data.riderMode;
     list.push(feature);
   }
   return list;

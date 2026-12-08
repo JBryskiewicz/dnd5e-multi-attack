@@ -414,3 +414,8 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   block-size: 22px;
   font-size: var(--font-size-11);
 }
+.message .mam-features-wrap .mam-feature-cast {
+  font-weight: normal;
+  font-size: var(--font-size-10, 10px);
+  color: var(--color-text-secondary);
+}

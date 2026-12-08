@@ -15,14 +15,26 @@ import { HARD_MAX_ATTACKS, loc } from "./constants.mjs";
  * @property {boolean} limited         Does the feature have something to spend?
  * @property {number|null} available   Uses that can be spent right now (null: unknown / unlimited).
  * @property {RiderMode|null} riderMode  How many attacks its extra damage may be added to (null: no damage).
+ * @property {string} [slot]           Spells only: how it is paid for. "none" (already active / no cost), "free"
+ *                                     (free casting: the item's own uses) or a spell slot key ("spell2", "pact").
+ * @property {number} [scaling]        Spells only: levels above the spell's level (upcasting), for its damage.
+ * @property {"active"|"onHit"} [spellKind]  Spells only: active for a duration (Hunter's Mark) or cast on a hit (Smite).
+ * @property {CastOption[]} [castOptions]    Spells only, dialog: the ways to pay for it.
  */
 
 /**
- * @typedef {"once"|"uses"|"every"} RiderMode
- *   once: one attack (Sneak Attack). uses: one attack per use spent (Superiority dice). every: every attack
- *   (Hunter's Mark, Hex).
+ * @typedef CastOption
+ * @property {string} value             "none", "free" or a spell slot key.
+ * @property {number} level             Level it is cast at (the spell's level for "none" / "free").
+ * @property {number|null} available    Casts possible (null: unlimited).
+ * @property {string} label
+
+/**
+ * @typedef {"uses"|"every"} RiderMode
+ *   uses: one attack per use spent; one attack when nothing is spent (Sneak Attack, Superiority dice, Divine Smite).
+ *   every: every attack (Hunter's Mark, Hex). Cards made before 2026-12-09 may also hold "once" (one attack).
  */
-export const RIDER_MODES = ["once", "uses", "every"];
+export const RIDER_MODES = ["uses", "every"];
 
 /* -------------------------------------------- */
 /*  Describing features                         */
@@ -94,7 +106,7 @@ export function availableUses(item, activity) {
 export function describeFeature(item, activityId) {
   const activity = consumingActivity(item, activityId);
   const { limited, available } = availableUses(item, activity);
-  return {
+  const feature = {
     uuid: item.uuid,
     activity: activity?.id ?? null,
     name: item.name,
@@ -102,20 +114,121 @@ export function describeFeature(item, activityId) {
     uses: limited ? 1 : 0,
     limited,
     available,
-    riderMode: defaultRiderMode(item, limited)
+    riderMode: defaultRiderMode(item)
   };
+
+  // Spells that need a slot: choose how they are paid for.
+  const casting = spellCasting(item);
+  if ( casting ) {
+    feature.spellKind = casting.kind;
+    feature.castOptions = castOptions(item, casting);
+    const firstAvailable = value => feature.castOptions.find(o => (o.value === value)
+      || ((value === "slot") && !["none", "free"].includes(o.value) && (o.available > 0)));
+    // Active spells (Hunter's Mark) were usually cast before. On-hit spells (Smites) are cast now: lowest slot.
+    const choice = (casting.kind === "active") ? firstAvailable("none")
+      : (firstAvailable("slot") ?? feature.castOptions.find(o => (o.value === "free") && (o.available > 0))
+        ?? firstAvailable("none"));
+    setCast(feature, choice.value);
+    feature.riderMode = damageActivity(item) ? ((casting.kind === "active") ? "every" : "uses") : null;
+  }
+  return feature;
+}
+
+/**
+ * How a spell that needs a slot works with attacks.
+ * - active: it works for its duration and was usually cast before (concentration, or its damage is a separate
+ *   activity that spends no slot): Hunter's Mark, Hex, Divine Favor.
+ * - onHit: it is cast when an attack hits and spends a slot each time: Divine Smite, Searing Smite.
+ * @param {Item5e} item
+ * @returns {{ kind: "active"|"onHit", level: number, castActivity: Activity }|null}  Null when no slot is involved.
+ */
+export function spellCasting(item) {
+  if ( (item?.type !== "spell") || !(item.system.level > 0) ) return null;
+  const activities = item.system.activities;
+  const slotActivities = activities?.filter(a => a.requiresSpellSlot && a.consumption?.spellSlot
+    && (a.type !== "forward")) ?? [];
+  if ( !slotActivities.length ) return null;
+  const damage = damageActivity(item);
+  const concentration = item.system.properties?.has?.("concentration") || item.system.duration?.concentration;
+  const kind = (concentration || (damage && !damage.consumption?.spellSlot)) ? "active" : "onHit";
+  const castActivity = (damage?.consumption?.spellSlot && slotActivities.includes(damage)) ? damage : slotActivities[0];
+  return { kind, level: item.system.level, castActivity };
+}
+
+/**
+ * The ways a spell can be paid for: nothing, free casting (the item's own uses) or a slot of its level or higher.
+ * @param {Item5e} item
+ * @param {{ kind: string, level: number }} casting
+ * @returns {CastOption[]}
+ */
+export function castOptions(item, casting) {
+  const actor = item.actor;
+  const options = [{
+    value: "none", level: casting.level, available: null,
+    label: loc(casting.kind === "active" ? "MULTIATTACK.Features.Cast.Active" : "MULTIATTACK.Features.Cast.None")
+  }];
+  // Free casting: an activity that spends the spell's own uses (Favored Enemy's Hunter's Mark), or uses set on the
+  // spell itself without such an activity (spent directly on the item).
+  const free = consumingActivity(item);
+  if ( free || item.system.uses?.max ) {
+    const { available } = availableUses(item, free);
+    options.push({
+      value: "free", level: casting.level, available,
+      label: loc("MULTIATTACK.Features.Cast.Free", { n: available ?? "∞" })
+    });
+  }
+  const slots = [];
+  for ( const [key, slot] of Object.entries(actor?.system.spells ?? {}) ) {
+    if ( !slot?.max ) continue;
+    const level = Number(slot.level ?? key.replace(/\D/g, ""));
+    if ( !(level >= casting.level) ) continue;
+    slots.push({
+      value: key, level, available: Math.max(0, slot.value ?? 0),
+      label: loc(key === "pact" ? "MULTIATTACK.Features.Cast.Pact" : "MULTIATTACK.Features.Cast.Slot", {
+        level, n: slot.value ?? 0, max: slot.max
+      })
+    });
+  }
+  slots.sort((a, b) => (a.level - b.level) || a.value.localeCompare(b.value));
+  return options.concat(slots);
+}
+
+/**
+ * Choose how a spell feature is paid for, updating what can be spent and the upcasting.
+ * @param {AttachedFeature} feature
+ * @param {string} value
+ */
+export function setCast(feature, value) {
+  const option = feature.castOptions?.find(o => o.value === value) ?? feature.castOptions?.[0];
+  if ( !option ) return;
+  const level = feature.castOptions[0].level;
+  feature.slot = option.value;
+  feature.limited = option.value !== "none";
+  feature.available = feature.limited ? option.available : null;
+  feature.scaling = Math.max(0, option.level - level);
+  // An active spell is cast once; an on-hit spell may be cast several times.
+  feature.uses = feature.limited ? Math.clamp(feature.uses || 1, 1, maxUses(feature)) : 0;
+}
+
+/**
+ * Most uses (casts) that can be chosen for a feature.
+ * @param {AttachedFeature} feature
+ * @returns {number}
+ */
+function maxUses(feature) {
+  if ( (feature.spellKind === "active") && feature.castOptions ) return 1; // Cast once, then active.
+  return Math.max(1, feature.available ?? HARD_MAX_ATTACKS);
 }
 
 /**
  * Default number of attacks a feature's extra damage may be added to. Not remembered: chosen again on every attack.
  * - A lasting spell (concentration or a duration): every attack (Hunter's Mark, Hex, Divine Favor).
- * - Something whose uses are spent: one attack per use (Superiority dice).
- * - Anything else: one attack (Sneak Attack, Divine Strike).
+ * - Anything else: one attack per use spent, one if nothing is spent (Sneak Attack, Superiority dice).
+ * Slot spells are decided in describeFeature from how they are cast.
  * @param {Item5e} item
- * @param {boolean} limited
  * @returns {RiderMode|null}  Null when the item has no extra damage.
  */
-export function defaultRiderMode(item, limited) {
+export function defaultRiderMode(item) {
   if ( !damageActivity(item) ) return null;
   if ( item.type === "spell" ) {
     const duration = item.system.duration ?? {};
@@ -123,7 +236,7 @@ export function defaultRiderMode(item, limited) {
       || (duration.units && !["inst", ""].includes(duration.units));
     if ( lasting ) return "every";
   }
-  return limited ? "uses" : "once";
+  return "uses";
 }
 
 /**
@@ -176,6 +289,28 @@ export async function spendFeature(actor, feature) {
   const wanted = Math.max(0, Number(feature.uses) || 0);
   const result = { spent: 0, deltas: { actor: [], item: {} } };
   if ( !item || (item.actor !== actor) || !wanted ) return result;
+
+  // Spells: nothing to pay, or a spell slot (upcast). "free" goes through the item's uses below.
+  if ( feature.slot && (feature.slot !== "free") ) {
+    if ( feature.slot === "none" ) return result;
+    const castActivity = spellCasting(item)?.castActivity;
+    if ( !castActivity ) return result;
+    const list = [];
+    for ( let i = 0; i < wanted; i++ ) {
+      const messageConfig = {};
+      const updates = await castActivity.consume({
+        consume: { action: false, resources: false, spellSlot: true },
+        scaling: feature.scaling ?? 0,
+        spell: { slot: feature.slot }
+      }, messageConfig);
+      if ( !updates ) break;
+      list.push(messageConfig.data?.system?.deltas ?? {});
+      result.spent++;
+    }
+    result.deltas = mergeDeltas(list);
+    return result;
+  }
+
   const activity = consumingActivity(item, feature.activity);
 
   // Through the activity's consumption (also covers resources on other items, e.g. Focus Points).
@@ -264,7 +399,9 @@ export async function spendFeatures(actor, features=[]) {
       uses: spent,
       deltas,
       refunded: false,
-      riderMode: feature.riderMode ?? null
+      riderMode: feature.riderMode ?? null,
+      slot: feature.slot ?? null,
+      scaling: feature.scaling ?? 0
     });
   }
   return entries;
@@ -290,7 +427,12 @@ export function featuresContext(state) {
   return {
     list: state.list.map((f, index) => ({
       ...f, index,
-      max: f.available ?? HARD_MAX_ATTACKS,
+      max: maxUses(f),
+      casts: f.castOptions?.map(o => ({
+        value: o.value, label: o.label, selected: o.value === f.slot,
+        disabled: (o.available === 0) && (o.value !== f.slot)
+      })) ?? null,
+      showStepper: f.limited && !((f.spellKind === "active") && f.castOptions),
       riderModes: f.riderMode ? RIDER_MODES.map(value => ({
         value, selected: value === f.riderMode, label: loc(`MULTIATTACK.Features.Rider.${value}`)
       })) : null,
@@ -339,6 +481,15 @@ export function wireFeatures(app, state) {
   // Changes in this part never concern the roll configuration.
   for ( const type of ["change", "input"] ) part.addEventListener(type, event => {
     event.stopPropagation();
+    const cast = event.target.closest("select[data-feature-cast]");
+    if ( cast ) {
+      const feature = state.list[Number(cast.dataset.featureCast)];
+      if ( feature && (type === "change") ) {
+        setCast(feature, cast.value);
+        rerender();
+      }
+      return;
+    }
     const select = event.target.closest("select[data-rider-mode]");
     if ( select ) {
       const feature = state.list[Number(select.dataset.riderMode)];
@@ -348,7 +499,7 @@ export function wireFeatures(app, state) {
     const input = event.target.closest("input[data-feature]");
     if ( input ) {
       const feature = state.list[Number(input.dataset.feature)];
-      if ( feature ) feature.uses = Math.clamp(Number(input.value) || 1, 1, feature.available ?? HARD_MAX_ATTACKS);
+      if ( feature ) feature.uses = Math.clamp(Number(input.value) || 1, 1, maxUses(feature));
       if ( type === "change" ) input.value = feature?.uses ?? 1;
     }
   });
@@ -366,7 +517,7 @@ export function wireFeatures(app, state) {
       return rerender();
     }
     const step = action === "increase" ? 1 : -1;
-    feature.uses = Math.clamp(feature.uses + step, 1, feature.available ?? HARD_MAX_ATTACKS);
+    feature.uses = Math.clamp(feature.uses + step, 1, maxUses(feature));
     const input = part.querySelector(`input[data-feature="${index}"]`);
     if ( input ) input.value = feature.uses;
   });

@@ -8,7 +8,7 @@
             <span>{{ name }}</span>
         </label>
         <div class="form-fields">
-            {{#if limited}}
+            {{#if showStepper}}
             <div class="mam-stepper">
                 <button type="button" class="mam-step" data-feature-action="decrease"
                         aria-label="{{ localize "MULTIATTACK.Features.Decrease" }}">
@@ -22,9 +22,9 @@
                 </button>
             </div>
             {{else}}
-            {{#unless riderModes}}
+            {{#unless limited}}{{#unless riderModes}}{{#unless casts}}
             <span class="mam-feature-mention">{{ localize "MULTIATTACK.Features.MentionOnly" }}</span>
-            {{/unless}}
+            {{/unless}}{{/unless}}{{/unless}}
             {{/if}}
 
             <button type="button" class="mam-step mam-feature-remove" data-feature-action="remove"
@@ -33,6 +33,17 @@
                 <i class="fa-solid fa-xmark" inert></i>
             </button>
         </div>
+        {{#if casts}}
+        <div class="mam-feature-rider">
+            <span>{{ localize "MULTIATTACK.Features.Cast.Label" }}</span>
+            <select class="mam-rider-mode" data-feature-cast="{{ index }}"
+                    aria-label="{{ localize "MULTIATTACK.Features.Cast.Label" }}">
+                {{#each casts}}
+                <option value="{{ value }}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{ label }}</option>
+                {{/each}}
+            </select>
+        </div>
+        {{/if}}
         {{#if riderModes}}
         <div class="mam-feature-rider">
             <span data-tooltip="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">

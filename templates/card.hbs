@@ -162,7 +162,7 @@
                             <span class="mam-feature-attacks" data-tooltip="{{ attacksLabel }}">{{ attacks }}</span>
                             {{/if}}
                             {{#if limited}}
-                            <span class="mam-feature-uses" data-tooltip="{{ status }}">×{{ uses }}</span>
+                            <span class="mam-feature-uses" data-tooltip="{{ status }}">×{{ uses }}{{#if cast}} <span class="mam-feature-cast">{{ cast }}</span>{{/if}}</span>
                             {{/if}}
                             {{#if canRefund}}
                             <button type="button" class="mam-refund" data-action="mamRefund"

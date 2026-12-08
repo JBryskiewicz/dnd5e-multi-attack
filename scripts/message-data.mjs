@@ -76,7 +76,9 @@ export function createMessageDataClass() {
           uses: new NumberField({ integer: true, min: 0, initial: 0 }),
           deltas: new ObjectField(),
           refunded: new BooleanField(),
-          riderMode: new StringField({ choices: ["once", "uses", "every"], blank: false, initial: null, nullable: true })
+          riderMode: new StringField({ choices: ["once", "uses", "every"], blank: false, initial: null, nullable: true }),
+          slot: new StringField({ blank: false, initial: null, nullable: true }),
+          scaling: new NumberField({ integer: true, min: 0, initial: 0 })
         })),
         applied: new ArrayField(new SchemaField({
           id: new StringField({ blank: false, required: true }),
@@ -227,7 +229,7 @@ export function createMessageDataClass() {
       const f = this.features[feature];
       if ( !f ) return 0;
       // Cards rolled before rider modes existed: derive the default.
-      const riderMode = f.riderMode ?? (f.limited ? "uses" : "once");
+      const riderMode = f.riderMode ?? "uses";
       return riderLimit({ riderMode, uses: f.uses });
     }
 
@@ -504,7 +506,9 @@ export function createMessageDataClass() {
           if ( rider[key]?.length ) continue;
           if ( !riderActivities.has(rider.feature) ) {
             const feature = this.features[rider.feature];
-            const item = feature ? await fromUuid(feature.uuid) : null;
+            let item = feature ? await fromUuid(feature.uuid) : null;
+            // Upcast spells (Divine Smite with a level 2 slot): roll the damage of the scaled spell.
+            if ( item && feature.scaling ) item = item.scaledClone(feature.scaling);
             riderActivities.set(rider.feature, damageActivity(item));
           }
           const riderActivity = riderActivities.get(rider.feature);
@@ -857,6 +861,18 @@ export function createMessageDataClass() {
         const lines = [];
         if ( feature.limited ) lines.push(loc(feature.refunded ? "MULTIATTACK.Card.FeatureRefunded"
           : "MULTIATTACK.Card.FeatureSpent", { n: feature.uses }));
+        // Spells: how they were paid for.
+        let cast = "";
+        if ( feature.slot ) {
+          const spellLevel = fromUuidSync(feature.uuid, { strict: false })?.system?.level ?? 0;
+          const level = spellLevel + (feature.scaling ?? 0);
+          if ( feature.slot === "free" ) lines.push(loc("MULTIATTACK.Card.CastFree"));
+          else if ( feature.slot === "none" ) lines.push(loc("MULTIATTACK.Card.CastActive"));
+          else {
+            lines.push(loc("MULTIATTACK.Card.CastSlot", { level }));
+            cast = `L${level}`;
+          }
+        }
         const attacks = this.rows.map((row, i) => (row.riders ?? []).some(r => r.feature === index) ? i + 1 : null)
           .filter(n => n !== null);
         return {
@@ -868,7 +884,8 @@ export function createMessageDataClass() {
             + '<i class="fas fa-spinner fa-spin-pulse" inert></i></section>',
           canRefund: canEdit && feature.limited && (feature.uses > 0),
           refundLabel: loc(feature.refunded ? "MULTIATTACK.Card.Respend" : "MULTIATTACK.Card.Refund"),
-          status: lines.join(" ")
+          status: lines.join(". "),
+          cast
         };
       });
 
