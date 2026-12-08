@@ -2,7 +2,7 @@
   "id": "dnd5e-multi-attack",
   "title": "[DnD5e] Multi Attack",
   "description": "Roll several attacks at once into a single aggregated chat card with per-attack hit/miss, damage application and retroactive advantage / critical adjustments.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "authors": [
     {
       "name": "JBryskiewicz",

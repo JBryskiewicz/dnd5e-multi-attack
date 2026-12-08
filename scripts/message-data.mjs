@@ -821,8 +821,10 @@ export function createMessageDataClass() {
           attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState })
             : `<span class="mam-auto-hit">${loc("MULTIATTACK.Card.AutoHit")}</span>`,
           hasAttack: !!roll,
-          advantage: advantageMode === ADV.ADVANTAGE ? "advantage" : advantageMode === ADV.DISADVANTAGE ? "disadvantage" : "",
-          critical,
+          // A private card reveals nothing about the rolls: no advantage arrows, no critical marks.
+          advantage: isPrivate ? ""
+            : (advantageMode === ADV.ADVANTAGE ? "advantage" : advantageMode === ADV.DISADVANTAGE ? "disadvantage" : ""),
+          critical: !isPrivate && critical,
           damage: damageRolls.length ? this.#prepareDamage(damageRolls, { isPrivate, critical }) : null,
           riders: isPrivate ? null : this.#prepareRiders(row)
         };
@@ -952,7 +954,7 @@ export function createMessageDataClass() {
       const rolls = aggregate ? dnd5e.dice.aggregateDamageRolls(damageRolls) : damageRolls;
       return {
         isPrivate,
-        critical,
+        critical: !isPrivate && critical,
         total: isPrivate ? "?" : rolls.reduce((total, roll) => total + Math.max(0, roll.total), 0),
         parts: isPrivate ? [] : rolls.map(roll => {
           const part = roll.aggregateTerms();
