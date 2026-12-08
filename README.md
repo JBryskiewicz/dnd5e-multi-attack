@@ -27,6 +27,8 @@ Foundry checks the same URL for updates.
 
 - Right-click an item with an attack (weapon, attack spell, NPC feature) on a character or NPC sheet →
   **Multi Attack**. It's also on the right-click menu of an individual attack activity.
+- **Shortcut:** hold **M** and click the item (its row, an attack activity or a favorite) to open Multi Attack directly.
+  Rebind it in **Configure Controls** → "Multi Attack (hold + click item)".
 - **Weapons:** the native Attack Roll dialog opens with an extra **Number of Attacks** field (− / +).
   With 2+ targeted tokens you get one row per target instead.
 - **Spells and limited-use items:** the native cast dialog opens with the same field (spell level, slot

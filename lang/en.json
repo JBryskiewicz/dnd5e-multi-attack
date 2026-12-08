@@ -100,6 +100,8 @@
   "MULTIATTACK.Context.Restore": "Restore Attack",
   "MULTIATTACK.Warning.RiderLimit": "{name}: its damage was already added to as many attacks as allowed.",
   "MULTIATTACK.Warning.VoidTray": "This attack's damage was applied with the total: undo it in the tray before cancelling the attack.",
+  "MULTIATTACK.Keybinding.Name": "Multi Attack (hold + click item)",
+  "MULTIATTACK.Keybinding.Hint": "Hold this key and click a weapon, attack or spell on a character sheet to open Multi Attack instead of using it normally.",
   "MULTIATTACK.Settings.MaxAttacks.Name": "Maximum Attacks",
   "MULTIATTACK.Settings.MaxAttacks.Hint": "Upper limit of attacks rolled in a single Multi Attack.",
   "MULTIATTACK.Settings.RestrictFeatures.Name": "Features Only on NPCs",

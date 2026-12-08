@@ -4,6 +4,7 @@ import { defineDamageTray } from "./damage-tray.mjs";
 import { canMultiAttack, getAttackActivities, openMultiAttack } from "./dialog.mjs";
 import { SPELL_RULES } from "./spell-rules.mjs";
 import { performMultiAttack } from "./roller.mjs";
+import { registerShortcut } from "./shortcut.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -13,6 +14,8 @@ Hooks.once("init", () => {
   if ( game.system.id !== "dnd5e" ) return;
 
   registerSettings();
+  // Hold M (rebindable) + click an item: Multi Attack.
+  registerShortcut();
 
   // Chat message sub-type & its rendering.
   CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();
