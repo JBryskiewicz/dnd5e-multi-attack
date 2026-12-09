@@ -474,6 +474,19 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   object-fit: cover;
 }
 .message .mam-sources .mam-source-count { font-weight: bold; }
+.message .mam-sources .mam-source-refund {
+  flex: 0 0 auto;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-10);
+  line-height: 1;
+}
+.message .mam-sources .mam-source-refund[aria-pressed="true"] { color: var(--color-level-warning, inherit); }
+.message .mam-sources li.refunded .content-link { text-decoration: line-through; opacity: 0.6; }
 .message .mam-sources .mam-source-info {
   margin-inline-start: auto;
   color: var(--color-text-secondary);

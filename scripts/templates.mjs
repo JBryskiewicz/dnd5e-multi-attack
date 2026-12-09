@@ -109,7 +109,40 @@ export function signature(config) {
 }
 
 /**
- * Additional attacks of a template, described for the dialog. Missing items are skipped with a warning.
+ * How many items of a template are no longer on the actor (the main item, additional attacks, features).
+ * @param {Actor5e} actor
+ * @param {MultiAttackTemplate} template
+ * @returns {number}
+ */
+export function missingParts(actor, template) {
+  const has = id => !!actor?.items.get(id);
+  return [template.item, ...(template.extras ?? []).map(e => e.id), ...(template.features ?? []).map(f => f.id)]
+    .filter(id => !has(id)).length;
+}
+
+/**
+ * Warn once that a template refers to items that are gone. They are left out when it loads, so updating the template
+ * removes them.
+ * @param {Actor5e} actor
+ * @param {MultiAttackTemplate} template
+ */
+export function warnMissing(actor, template) {
+  const n = missingParts(actor, template);
+  if ( n ) ui.notifications.warn(loc("MULTIATTACK.Templates.Missing", { name: template.name, n }));
+}
+
+/**
+ * A template's name as shown in lists: marked when some of its items are gone.
+ * @param {Actor5e} actor
+ * @param {MultiAttackTemplate} template
+ * @returns {string}
+ */
+export function templateLabel(actor, template) {
+  return missingParts(actor, template) ? `⚠ ${template.name}` : template.name;
+}
+
+/**
+ * Additional attacks of a template, described for the dialog. Missing items are skipped (see warnMissing).
  * @param {Actor5e} actor
  * @param {MultiAttackTemplate} template
  * @param {function(Item5e): Activity[]} attackActivities
@@ -120,10 +153,7 @@ export function templateExtras(actor, template, attackActivities) {
   for ( const saved of template.extras ?? [] ) {
     const item = actor.items.get(saved.id);
     const activity = item && attackActivities(item).find(a => a.id === saved.activity);
-    if ( !activity ) {
-      ui.notifications.warn(loc("MULTIATTACK.Templates.MissingItem", { name: template.name }));
-      continue;
-    }
+    if ( !activity ) continue;
     const entry = describeExtra(item, activity);
     if ( entry.modes.some(m => m.value === saved.mode) ) entry.mode = saved.mode;
     // Rule spells saved at their base number follow the cast level.
@@ -135,7 +165,8 @@ export function templateExtras(actor, template, attackActivities) {
 }
 
 /**
- * Attached features of a template, described for the dialog. Missing or spent features are skipped with a warning.
+ * Attached features of a template, described for the dialog. Missing items are skipped (see warnMissing), spent
+ * features with a warning.
  * @param {Actor5e} actor
  * @param {MultiAttackTemplate} template
  * @returns {import("./features.mjs").AttachedFeature[]}
@@ -144,10 +175,7 @@ export function templateFeatures(actor, template) {
   const list = [];
   for ( const saved of template.features ?? [] ) {
     const item = actor.items.get(saved.id);
-    if ( !item ) {
-      ui.notifications.warn(loc("MULTIATTACK.Templates.MissingItem", { name: template.name }));
-      continue;
-    }
+    if ( !item ) continue;
     const feature = describeFeature(item, saved.activity ?? undefined);
     if ( feature.limited && (feature.available === 0) ) {
       ui.notifications.warn(loc("MULTIATTACK.Features.NoUses", { name: item.name }));
@@ -189,7 +217,7 @@ export function templateSelectContext(state) {
     loaded: state.loaded,
     canEdit,
     visible: canEdit || (templates.length > 0),
-    templates: templates.map(t => ({ value: t.id, label: t.name, selected: t.id === state.loaded }))
+    templates: templates.map(t => ({ value: t.id, label: templateLabel(state.actor, t), selected: t.id === state.loaded }))
   };
 }
 

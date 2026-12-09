@@ -6,7 +6,7 @@ import { SPELL_RULES } from "./spell-rules.mjs";
 import { performMultiAttack } from "./roller.mjs";
 import { registerShortcut } from "./shortcut.mjs";
 import { enableSubmenus } from "./context-menu.mjs";
-import { templatesForItem } from "./templates.mjs";
+import { templateLabel, templatesForItem } from "./templates.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -100,7 +100,7 @@ Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
       icon: '<i class="fa-solid fa-layer-group fa-fw"></i>',
       group: "action",
       submenu: () => templates.map(template => ({
-        label: template.name,
+        label: templateLabel(item.actor, template),
         icon: "fa-solid fa-swords",
         onClick: () => {
           const main = item.actor.items.get(template.item);

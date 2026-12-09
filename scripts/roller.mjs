@@ -1,6 +1,6 @@
 import { MESSAGE_TYPE, MODULE_ID, loc, setting } from "./constants.mjs";
 import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
-import { describeFeature, setCast, spendFeature, spendFeatures } from "./features.mjs";
+import { describeFeature, refundDeltas, setCast, spendFeature, spendFeatures } from "./features.mjs";
 
 /**
  * @typedef MultiAttackConfig
@@ -141,12 +141,15 @@ export async function performMultiAttack(activity, config) {
     if ( !room ) continue;
     const payment = extra.slot ? { uses: 1, slot: extra.slot, scaling: extraScaling }
       : (extra.limited ?? isLimited(extraItem, extraActivity)) ? { uses: room } : null;
+    // What was spent is recorded on the card, so it can be refunded from there.
+    let paid = null;
     if ( payment && (payment.slot !== "none") ) {
-      const { spent } = await spendFeature(actor, { uuid: extraItem.uuid, activity: extraActivity.id, ...payment });
+      const { spent, deltas } = await spendFeature(actor, { uuid: extraItem.uuid, activity: extraActivity.id, ...payment });
       if ( !spent ) {
         ui.notifications.warn(loc("MULTIATTACK.Extras.NotEnough", { name: extraItem.name }));
         continue;
       }
+      paid = { uses: spent, deltas, slot: payment.slot ?? null };
       // Not enough uses or charges for every attack: only the paid ones are rolled.
       if ( !payment.slot ) room = Math.min(room, spent);
     }
@@ -159,7 +162,20 @@ export async function performMultiAttack(activity, config) {
       advantageMode: config.advantageMode, situational: config.situational,
       attackMode: extra.mode || undefined, targets, rolls, rows, source: index
     });
-    if ( !rows.some(r => r.source === index) ) continue;
+    // Its own damage application rules (Elemental Adept for fire spells...), not the main item's.
+    let extraOptions;
+    try {
+      extraOptions = extraRoll.getDamageConfig({
+        ability: extraSummary.ability, ammunition: extraSummary.ammoItem, attackMode: extraSummary.attackMode
+      }).applicationOptions;
+    } catch(err) {
+      console.warn(`${MODULE_ID} | Could not prepare damage application options`, err);
+    }
+    // Paid for, but no attack was rolled (cancelled): give it back.
+    if ( !rows.some(r => r.source === index) ) {
+      if ( paid ) await refundDeltas(actor, paid.deltas);
+      continue;
+    }
     sources.push({
       item: extraItem.uuid,
       activity: extraActivity.uuid,
@@ -169,7 +185,12 @@ export async function performMultiAttack(activity, config) {
       ammunition: extraSummary.ammunition || null,
       mastery: extraSummary.mastery ?? null,
       mode: extraSummary.attackMode ?? null,
-      scaling: extraScaling
+      scaling: extraScaling,
+      slot: paid?.slot ?? null,
+      uses: paid?.uses ?? 0,
+      deltas: paid?.deltas ?? {},
+      refunded: false,
+      applicationOptions: extraOptions
     });
     if ( extraSummary.cancelled ) break;
   }

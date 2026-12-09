@@ -2,7 +2,7 @@ import { HARD_MAX_ATTACKS, TEMPLATES, loc, setting } from "./constants.mjs";
 import { isLimited, performMultiAttack, resolveUsage } from "./roller.mjs";
 import { featuresContext, wireFeatures } from "./features.mjs";
 import { attachExtra, extrasContext, wireExtras } from "./extras.mjs";
-import { templateExtras, templateFeatures, templateSelectContext, wireTemplates } from "./templates.mjs";
+import { templateExtras, templateFeatures, templateSelectContext, warnMissing, wireTemplates } from "./templates.mjs";
 import { spellCount, spellRule } from "./spell-rules.mjs";
 
 /**
@@ -235,6 +235,7 @@ function dialogClasses() {
         openMultiAttack(item, { config: { activity: template.activity, template } });
         return;
       }
+      warnMissing(actor, template);
       const state = this.options.multiAttack;
       state.count = Math.clamp(Number(template.count) || 1, 1, state.max);
       const n = state.targets.length;
@@ -415,6 +416,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
 
   // Pick the attack activity.
   const template = config.template ?? null;
+  if ( template && configure ) warnMissing(item.actor, template);
   const activityId = config.activity ?? template?.activity;
   let activity = isActivity ? subject : (activityId ? item.system.activities.get(activityId) : null);
   if ( !activity ) {

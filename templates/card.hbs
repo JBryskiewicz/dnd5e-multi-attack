@@ -20,7 +20,7 @@
     {{#if sources}}
     <ul class="unlist mam-sources">
         {{#each sources}}
-        <li>
+        <li class="{{#if refunded}}refunded{{/if}}" {{#if canRefund}}data-source="{{ index }}"{{/if}}>
             <a class="content-link" draggable="true" data-link data-uuid="{{ uuid }}">
                 <img src="{{ img }}" alt="">
                 <span>{{ name }}</span>
@@ -36,6 +36,12 @@
             {{/if}}
             {{#if info}}
             <i class="fa-solid fa-circle-info mam-source-info" data-tooltip="{{ info }}" aria-label="{{ infoLabel }}"></i>
+            {{/if}}
+            {{#if canRefund}}
+            <button type="button" class="mam-source-refund" data-action="mamRefundSource" aria-pressed="{{ refunded }}"
+                    data-tooltip="{{ refundLabel }}" aria-label="{{ refundLabel }}">
+                <i class="fa-solid {{#if refunded}}fa-arrow-rotate-right{{else}}fa-arrow-rotate-left{{/if}}" inert></i>
+            </button>
             {{/if}}
         </li>
         {{/each}}

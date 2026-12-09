@@ -41,6 +41,14 @@ export function createMessageDataClass() {
     /** @inheritDoc */
     static defineSchema() {
       const indices = () => new ArrayField(new NumberField({ integer: true, min: 0, nullable: false }));
+      const applicationOptions = () => new SchemaField({
+        downgrade: new SetField(new StringField(), { required: false }),
+        ignore: new SchemaField({
+          immunity: new SetField(new StringField(), { required: false }),
+          resistance: new SetField(new StringField(), { required: false }),
+          vulnerability: new SetField(new StringField(), { required: false })
+        }, { required: false })
+      }, { required: false });
       return {
         ...super.defineSchema(),
         ability: new StringField({ blank: false, initial: null, nullable: true }),
@@ -48,14 +56,7 @@ export function createMessageDataClass() {
         mastery: new StringField({ blank: false, initial: null, nullable: true }),
         mode: new StringField({ blank: false, initial: null, nullable: true }),
         scaling: new NumberField({ integer: true, min: 0, initial: 0 }),
-        applicationOptions: new SchemaField({
-          downgrade: new SetField(new StringField(), { required: false }),
-          ignore: new SchemaField({
-            immunity: new SetField(new StringField(), { required: false }),
-            resistance: new SetField(new StringField(), { required: false }),
-            vulnerability: new SetField(new StringField(), { required: false })
-          }, { required: false })
-        }, { required: false }),
+        applicationOptions: applicationOptions(),
         rows: new ArrayField(new SchemaField({
           // Null for hits without an attack roll (Magic Missile).
           attack: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
@@ -82,7 +83,14 @@ export function createMessageDataClass() {
           ammunition: new DocumentIdField({ initial: null, nullable: true }),
           mastery: new StringField({ blank: false, initial: null, nullable: true }),
           mode: new StringField({ blank: false, initial: null, nullable: true }),
-          scaling: new NumberField({ integer: true, min: 0, initial: 0 })
+          scaling: new NumberField({ integer: true, min: 0, initial: 0 }),
+          // What paying for it spent (a spell slot, uses or charges), so it can be refunded from the card.
+          slot: new StringField({ blank: false, initial: null, nullable: true }),
+          uses: new NumberField({ integer: true, min: 0, initial: 0 }),
+          deltas: new ObjectField(),
+          refunded: new BooleanField(),
+          // Its own damage application rules (Elemental Adept for fire spells...).
+          applicationOptions: applicationOptions()
         })),
         features: new ArrayField(new SchemaField({
           uuid: new StringField({ blank: false, required: true }),
@@ -126,6 +134,7 @@ export function createMessageDataClass() {
         mamToggleCrit: MultiAttackMessageData.#onToggleCrit,
         mamApply: MultiAttackMessageData.#onApply,
         mamRefund: MultiAttackMessageData.#onRefund,
+        mamRefundSource: MultiAttackMessageData.#onRefundSource,
         mamRollMode: MultiAttackMessageData.#onRollMode
       }
     }, { inplace: false }));
@@ -373,12 +382,33 @@ export function createMessageDataClass() {
     /*  Damage application (mirrors DamageMessageData) */
     /* -------------------------------------------- */
 
+    /** While true, getDamageApplicationOptions returns the options it is given unchanged (see rawApplicationOptions). */
+    #rawOptions = false;
+
+    /**
+     * Run a function that reads damage application options (the tray's getMergedOptions) without the card's default
+     * rules merged in, so each weapon or spell can add its own.
+     * @param {function(): *} fn
+     * @returns {*}
+     */
+    rawApplicationOptions(fn) {
+      this.#rawOptions = true;
+      try {
+        return fn();
+      } finally {
+        this.#rawOptions = false;
+      }
+    }
+
     /**
      * @param {DamageApplicationOptions} [base={}]
+     * @param {number|null} [source=null]  Index into `sources` for an additional weapon or spell's own rules.
      * @returns {DamageApplicationOptions}
      */
-    getDamageApplicationOptions(base={}) {
-      const defaults = this.applicationOptions ?? {};
+    getDamageApplicationOptions(base={}, source=null) {
+      if ( this.#rawOptions ) return { ...base };
+      const defaults = (Number.isInteger(source) ? this.sources[source]?.applicationOptions : this.applicationOptions)
+        ?? {};
       const merge = (targetOption, defaultOption) => {
         if ( !defaultOption || (targetOption === true) ) return targetOption;
         if ( defaultOption.has("ALL") ) return true;
@@ -424,7 +454,7 @@ export function createMessageDataClass() {
         return;
       }
       const damages = this.#toDamageDescriptions(this.getDamageRolls(row));
-      const options = this.getDamageApplicationOptions({ multiplier });
+      const options = this.getDamageApplicationOptions({ multiplier }, row.source ?? null);
       const changes = [];
       for ( const token of tokens ) {
         if ( !token.actor.isOwner ) continue;
@@ -447,6 +477,47 @@ export function createMessageDataClass() {
       };
       const before = read();
       await actor.applyDamage(damages, { ...options, origin: this.parent });
+      const after = read();
+      return {
+        actor: actor.uuid,
+        name: actor.token?.name ?? actor.name,
+        value: after.value - before.value,
+        temp: after.temp - before.temp,
+        tempmax: after.tempmax - before.tempmax
+      };
+    }
+
+    /**
+     * Apply the damage of several rows to an actor, each weapon or spell with its own damage application rules.
+     * Rows whose rules end up the same are applied together (usually all of them, in one application). The hit point
+     * change is measured around all of it, so it is undone in one step.
+     * @param {Actor5e} actor
+     * @param {number[]} indices    Rows.
+     * @param {DamageApplicationOptions} base  Options without the card's rules (multiplier, the tray's choices).
+     * @returns {Promise<object|null>}  The change, as applyToActor gives it. Null when there was nothing to apply.
+     */
+    async applyRowsToActor(actor, indices, base) {
+      const groups = new Map();
+      for ( const i of indices ) {
+        const row = this.rows[i];
+        if ( !row ) continue;
+        const options = this.getDamageApplicationOptions(base, row.source ?? null);
+        const key = JSON.stringify(options, (k, v) => (v instanceof Set ? Array.from(v).sort() : v));
+        if ( !groups.has(key) ) groups.set(key, { options, rolls: [] });
+        groups.get(key).rolls.push(...this.getDamageRolls(row));
+      }
+      const parts = Array.from(groups.values())
+        .map(g => ({ options: g.options, damages: this.#toDamageDescriptions(g.rolls) }))
+        .filter(g => g.damages.length);
+      if ( !parts.length ) return null;
+      const read = () => {
+        const hp = actor.system.attributes?.hp ?? {};
+        return { value: hp.value ?? 0, temp: hp.temp ?? 0, tempmax: hp.tempmax ?? 0 };
+      };
+      const before = read();
+      for ( const { options, damages } of parts ) {
+        await actor.applyDamage(damages, { ...options, isDelta: true, origin: this.parent });
+      }
       const after = read();
       return {
         actor: actor.uuid,
@@ -775,6 +846,57 @@ export function createMessageDataClass() {
       }
     }
 
+    /**
+     * Refund what an additional weapon or spell spent (its spell slot, uses or charges), or spend it again after a
+     * refund. A refunded one did not happen: its attacks are voided, and restored when it is spent again.
+     * @param {number} index  Index into `sources`.
+     */
+    async toggleSourceRefund(index) {
+      if ( !this.canEdit ) {
+        ui.notifications.warn("MULTIATTACK.Warning.NoPermission", { localize: true });
+        return;
+      }
+      if ( this.#busy ) return;
+      const sources = foundry.utils.deepClone(this._source.sources ?? []);
+      const source = sources[index];
+      if ( !source?.uses ) return;
+      const rowIndices = this.rows.map((r, i) => (r.source === index ? i : -1)).filter(i => i >= 0);
+      if ( rowIndices.some(i => this.getRowApplication(i)) ) {
+        ui.notifications.warn("MULTIATTACK.Warning.RefundApplied", { localize: true });
+        return;
+      }
+      const item = await fromUuid(source.item);
+      const actor = item?.actor;
+      if ( !actor?.isOwner ) {
+        ui.notifications.warn(loc("MULTIATTACK.Features.Missing", { name: source.name }));
+        return;
+      }
+      this.#busy = true;
+      try {
+        if ( !source.refunded ) {
+          await refundDeltas(actor, source.deltas);
+          source.refunded = true;
+        } else {
+          const activity = source.activity.split(".").pop();
+          const result = await spendFeature(actor, {
+            uuid: source.item, activity, uses: source.uses, slot: source.slot ?? undefined, scaling: source.scaling
+          });
+          if ( result.spent < source.uses ) {
+            await refundDeltas(actor, result.deltas);
+            ui.notifications.warn(loc("MULTIATTACK.Features.NotEnough", { name: source.name, spent: 0, wanted: source.uses }));
+            return;
+          }
+          source.deltas = result.deltas;
+          source.refunded = false;
+        }
+        const rows = foundry.utils.deepClone(this._source.rows);
+        for ( const i of rowIndices ) rows[i].voided = source.refunded;
+        await this.parent.update({ "system.sources": sources, "system.rows": rows });
+      } finally {
+        this.#busy = false;
+      }
+    }
+
     /* -------------------------------------------- */
     /*  Rendering                                   */
     /* -------------------------------------------- */
@@ -812,22 +934,33 @@ export function createMessageDataClass() {
         const count = i => this.rows.filter(r => r.source === i).length;
         const mainCount = this.rows.filter(r => !Number.isInteger(r.source)).length;
         // Each weapon / spell with its own properties (Melee Weapon, Off-Hand...) and its mastery, linked to its rules.
-        const describe = (a, mode, masteryKey) => {
+        const describe = (a, mode, masteryKey, source) => {
           const m = CONFIG.DND5E.weaponMasteries[masteryKey];
-          const tags = a?.getActionLabel?.(mode) ?? [];
+          const tags = [...(a?.getActionLabel?.(mode) ?? [])];
+          // What it cost, and whether it was refunded.
+          if ( source?.uses ) {
+            const level = (fromUuidSync(source.item, { strict: false })?.system?.level ?? 0) + (source.scaling ?? 0);
+            const cost = source.slot === "free" ? loc("MULTIATTACK.Card.Info.Free")
+              : source.slot ? loc("MULTIATTACK.Card.Info.CastLevel", { level })
+                : loc("MULTIATTACK.Card.Info.Spent", { n: source.uses });
+            tags.push(source.refunded ? loc("MULTIATTACK.Card.Info.RefundedCost", { cost }) : cost);
+          }
           return {
             // Properties go in the info icon's tooltip, to keep the list tidy.
             info: tags.map(t => foundry.utils.escapeHTML(t)).join("<br>"),
             infoLabel: tags.join(", "),
-            mastery: m ? { label: m.label, reference: m.reference } : null
+            mastery: m ? { label: m.label, reference: m.reference } : null,
+            refunded: !!source?.refunded,
+            canRefund: canEdit && (source?.uses > 0),
+            refundLabel: loc(source?.refunded ? "MULTIATTACK.Card.Respend" : "MULTIATTACK.Card.Refund")
           };
         };
         context.sources = [
           { name: item?.name ?? "", img: item?.img, uuid: item?.uuid, count: mainCount,
             ...describe(activity, this.mode, this.mastery) },
           ...this.sources.map((s, i) => ({
-            name: s.name, img: s.img, uuid: s.item, count: count(i),
-            ...describe(fromUuidSync(s.activity, { strict: false }), s.mode, s.mastery)
+            name: s.name, img: s.img, uuid: s.item, count: count(i), index: i,
+            ...describe(fromUuidSync(s.activity, { strict: false }), s.mode, s.mastery, s)
           }))
         ];
         // Masteries and properties are shown per weapon instead.
@@ -1213,6 +1346,12 @@ export function createMessageDataClass() {
     static #onRefund(event, target) {
       event.stopPropagation();
       return this.toggleFeatureRefund(Number(target.closest("[data-feature]").dataset.feature));
+    }
+
+    /** @this {MultiAttackMessageData} */
+    static #onRefundSource(event, target) {
+      event.stopPropagation();
+      return this.toggleSourceRefund(Number(target.closest("[data-source]").dataset.source));
     }
 
     /** @this {MultiAttackMessageData} */

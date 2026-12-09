@@ -122,11 +122,12 @@ export function defineDamageTray() {
         for ( const option of this.targetList.querySelectorAll("option") ) {
           const token = fromUuidSync(option.value);
           if ( !token?.isOwner || !token.actor ) continue;
-          const options = this.getMergedOptions(option.value);
+          // The tray's choices for this target, without the card's rules: each weapon or spell adds its own.
+          const options = system.rawApplicationOptions(() => this.getMergedOptions(option.value));
           const hitRows = system.getHitRows(token.actor);
-          const damages = system.getHitDamages(token.actor);
-          if ( !damages.length ) continue;
-          changes.push(await system.applyToActor(token.actor, damages, { ...options, isDelta: true }));
+          const change = await system.applyRowsToActor(token.actor, hitRows, options);
+          if ( !change ) continue;
+          changes.push(change);
           hitRows.forEach(i => rows.add(i));
         }
         // The tray stays open: the card re-renders with Apply disabled and an Undo button.
