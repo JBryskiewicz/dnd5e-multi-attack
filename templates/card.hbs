@@ -16,6 +16,32 @@
     </p>
     {{/if}}
 
+    {{!-- Weapons & spells of a card with additional attacks --}}
+    {{#if sources}}
+    <ul class="unlist mam-sources">
+        {{#each sources}}
+        <li>
+            <a class="content-link" draggable="true" data-link data-uuid="{{ uuid }}">
+                <img src="{{ img }}" alt="">
+                <span>{{ name }}</span>
+            </a>
+            <span class="mam-source-count">×{{ count }}</span>
+            {{#if mastery}}
+            {{#if mastery.reference}}
+            <a class="content-link mam-source-mastery" draggable="true" data-link data-uuid="{{ mastery.reference }}"
+               data-tooltip="{{ mastery.label }}">{{ mastery.label }}</a>
+            {{else}}
+            <span class="mam-source-mastery">{{ mastery.label }}</span>
+            {{/if}}
+            {{/if}}
+            {{#if info}}
+            <i class="fa-solid fa-circle-info mam-source-info" data-tooltip="{{ info }}" aria-label="{{ infoLabel }}"></i>
+            {{/if}}
+        </li>
+        {{/each}}
+    </ul>
+    {{/if}}
+
     {{!-- Rows --}}
     {{> "dnd5e.card-rows" }}
 </div>
@@ -59,6 +85,9 @@
     <section class="icon-row mam-row {{ state }} {{ advantage }} {{#if applied}}applied{{/if}}" data-row="{{ index }}">
         <span class="mam-index" {{#if @root.canManage}}data-action="mamToggleHit"{{/if}}
               data-tooltip="{{ tooltip }}">{{ n }}</span>
+        {{#if source}}
+        <img class="mam-row-source" src="{{ source.img }}" alt="{{ source.name }}" data-tooltip="{{ source.name }}">
+        {{/if}}
 
         <div class="mam-cell mam-attack">
             {{{ attack }}}

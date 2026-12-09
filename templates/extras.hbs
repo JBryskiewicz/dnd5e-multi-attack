@@ -1,0 +1,70 @@
+<fieldset class="multi-attack-extras">
+    <legend>{{ localize "MULTIATTACK.Extras.Title" }}</legend>
+
+    {{#each mx.list}}
+    <div class="form-group mam-feature mam-extra" data-extra-index="{{ index }}">
+        <label>
+            <img src="{{ img }}" alt="">
+            <span>{{ name }}</span>
+        </label>
+        <div class="form-fields">
+            <div class="mam-stepper">
+                <button type="button" class="mam-step" data-extra-action="decrease"
+                        aria-label="{{ localize "MULTIATTACK.Dialog.Decrease" }}">
+                    <i class="fa-solid fa-minus" inert></i>
+                </button>
+                <input type="number" value="{{ count }}" min="1" max="{{ @root.mx.max }}" step="1" data-extra-count
+                       aria-label="{{ localize "MULTIATTACK.Dialog.Count" }}">
+                <button type="button" class="mam-step" data-extra-action="increase"
+                        aria-label="{{ localize "MULTIATTACK.Dialog.Increase" }}">
+                    <i class="fa-solid fa-plus" inert></i>
+                </button>
+            </div>
+            <button type="button" class="mam-step mam-feature-remove" data-extra-action="remove"
+                    data-tooltip="{{ localize "MULTIATTACK.Features.Remove" }}"
+                    aria-label="{{ localize "MULTIATTACK.Features.Remove" }}">
+                <i class="fa-solid fa-xmark" inert></i>
+            </button>
+        </div>
+        {{#if hasOptions}}
+        <div class="mam-extra-options">
+            {{#if targets}}
+            <label class="mam-extra-option mam-extra-target">
+                <span>{{ localize "MULTIATTACK.Context.TargetMenu" }}</span>
+                <select data-extra-target>
+                    {{#each targets}}
+                    <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+                    {{/each}}
+                </select>
+            </label>
+            {{/if}}
+            {{#if casts}}
+            <label class="mam-extra-option">
+                <span>{{ localize "MULTIATTACK.Features.Cast.Label" }}</span>
+                <select data-extra-cast>
+                    {{#each casts}}
+                    <option value="{{ value }}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{ label }}</option>
+                    {{/each}}
+                </select>
+            </label>
+            {{/if}}
+            {{#if modes}}
+            <label class="mam-extra-option">
+                <span>{{ localize "MULTIATTACK.Extras.Mode" }}</span>
+                <select data-extra-mode>
+                    {{#each modes}}
+                    <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+                    {{/each}}
+                </select>
+            </label>
+            {{/if}}
+        </div>
+        {{/if}}
+    </div>
+    {{/each}}
+
+    <div class="mam-drop-zone mam-drop-compact" data-extra-drop>
+        <i class="fa-solid fa-hand-pointer" inert></i>
+        <span>{{ localize "MULTIATTACK.Extras.Drop" }}</span>
+    </div>
+</fieldset>

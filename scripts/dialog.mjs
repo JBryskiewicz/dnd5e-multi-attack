@@ -1,6 +1,7 @@
-import { HARD_MAX_ATTACKS, MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
-import { performMultiAttack, resolveUsage } from "./roller.mjs";
+import { HARD_MAX_ATTACKS, TEMPLATES, loc, setting } from "./constants.mjs";
+import { isLimited, performMultiAttack, resolveUsage } from "./roller.mjs";
 import { featuresContext, wireFeatures } from "./features.mjs";
+import { attachExtra, extrasContext, wireExtras } from "./extras.mjs";
 import { spellCount, spellRule } from "./spell-rules.mjs";
 
 /**
@@ -154,13 +155,15 @@ function dialogClasses() {
   /** Native attack roll dialog + number of attacks below the situational bonus + attached features. */
   class MultiAttackRollDialog extends AttackRollConfigurationDialog {
     static DEFAULT_OPTIONS = {
-      classes: ["multi-attack-dialog"], multiAttack: null, multiAttackFeatures: null, onMultiAttack: null
+      classes: ["multi-attack-dialog"], multiAttack: null, multiAttackExtras: null, multiAttackFeatures: null,
+      onMultiAttack: null
     };
 
     static PARTS = (() => {
       const { formulas, configuration, buttons, ...rest } = AttackRollConfigurationDialog.PARTS;
       return {
         formulas, multiAttack: { template }, configuration, ...rest,
+        multiAttackExtras: { template: TEMPLATES.extras },
         multiAttackFeatures: { template: TEMPLATES.features }, buttons
       };
     })();
@@ -170,6 +173,7 @@ function dialogClasses() {
       const parts = super._configureRenderParts(options);
       if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
       if ( !this.options.multiAttackFeatures ) delete parts.multiAttackFeatures;
+      if ( !this.options.multiAttackExtras ) delete parts.multiAttackExtras;
       return parts;
     }
 
@@ -178,6 +182,7 @@ function dialogClasses() {
       context = await super._preparePartContext(partId, context, options);
       if ( partId === "multiAttack" ) context.ma = countContext(this.options.multiAttack);
       if ( partId === "multiAttackFeatures" ) context.mf = featuresContext(this.options.multiAttackFeatures);
+      if ( partId === "multiAttackExtras" ) context.mx = extrasContext(this.options.multiAttackExtras);
       return context;
     }
 
@@ -185,7 +190,26 @@ function dialogClasses() {
     _onRender(context, options) {
       super._onRender(context, options);
       wireCount(this.element);
-      if ( this.options.multiAttackFeatures ) wireFeatures(this, this.options.multiAttackFeatures);
+      const extras = this.options.multiAttackExtras;
+      const features = this.options.multiAttackFeatures;
+      if ( extras ) wireExtras(this, extras);
+      if ( features ) {
+        // Drops on the additional attacks, or of anything that attacks, become additional attacks. Drops on the
+        // features' own zone stay features.
+        if ( extras ) features.routeDrop = async (event, item, activityId) => {
+          if ( event.target.closest?.("[data-feature-drop], .multi-attack-features") ) return false;
+          const onExtras = !!event.target.closest?.(".multi-attack-extras");
+          const attacks = extras.attackActivities(item ?? null).some(a => a.canUse !== false);
+          if ( !onExtras && !attacks ) return false;
+          if ( !attacks ) {
+            ui.notifications.warn(loc("MULTIATTACK.Extras.NoAttack", { name: item?.name ?? "" }));
+            return true;
+          }
+          if ( await attachExtra(extras, item, activityId) ) this.render({ parts: ["multiAttackExtras"] });
+          return true;
+        };
+        wireFeatures(this, features);
+      }
     }
 
     /** @inheritDoc */
@@ -199,7 +223,8 @@ function dialogClasses() {
         situational: get("roll.0.situational") ?? "",
         rollMode: this.message.rollMode,
         // The application clones its options: the attached features live in this copy.
-        features: this.options.multiAttackFeatures?.list ?? []
+        features: this.options.multiAttackFeatures?.list ?? [],
+        extras: this.options.multiAttackExtras?.list ?? []
       });
       return rolls;
     }
@@ -336,9 +361,9 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
   const targets = TargetsField.getDescriptors();
   const max = maxAttacks();
-  // Spells with several attacks of their own (Eldritch Blast, Scorching Ray...) count them; others remember the last.
+  // Spells with several attacks of their own (Eldritch Blast, Scorching Ray...) count them; others start at 2.
   const ruled = !!spellRule(item);
-  const count = Math.clamp(config.count ?? (ruled ? spellCount(item, 0) : item.getFlag(MODULE_ID, "count")) ?? 2, 1, max);
+  const count = Math.clamp(config.count ?? (ruled ? spellCount(item, 0) : 2), 1, max);
   /** @type {CountState} */
   const state = {
     count, max, targets, item: ruled ? item : null,
@@ -383,6 +408,12 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     options: {
       multiAttack: { ...state, ...(chosen ?? {}), showCount: !chosen },
       multiAttackFeatures: { actor: item.actor, item, list: [] },
+      multiAttackExtras: {
+        actor: item.actor, item, max, targets,
+        list: [],
+        attackActivities: getAttackActivities,
+        chooseActivity: extra => dialogClasses().AttackChoiceDialog.create(extra)
+      },
       onMultiAttack: result => rolled = result,
       window: { title: loc("MULTIATTACK.Dialog.Title") }
     }
@@ -395,34 +426,17 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const first = assignments[0];
   firstRoll.options.target = Number.isInteger(first) ? (targets[first]?.ac ?? undefined) : undefined;
 
-  if ( !ruled && item.isOwner && (item.getFlag(MODULE_ID, "count") !== assignments.length)
-    && item.actor?.items.has(item.id) ) {
-    await item.setFlag(MODULE_ID, "count", assignments.length);
-  }
+  const extras = (rolled.extras ?? []).map(e => ({
+    uuid: e.uuid, activity: e.activity, count: e.count, mode: e.mode, slot: e.slot, scaling: e.scaling,
+    limited: e.limited, target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null
+  }));
 
   const { ability, ammunition, attackMode, mastery, advantageMode } = firstRoll.options;
   return performMultiAttack(rollActivity, {
-    assignments, targets, origin, scaling, firstRoll,
+    assignments, targets, origin, scaling, firstRoll, extras, max,
     ability, ammunition, attackMode, mastery, advantageMode,
     situational: rolled.situational,
     rollMode: rolled.rollMode,
     features: rolled.features
   });
-}
-
-/* -------------------------------------------- */
-
-/**
- * Does using this activity consume something (a spell slot, uses, charges, ammunition...)? Then the native usage
- * runs first. Only what the activity itself consumes counts: a weapon's charges spent by its other activities
- * (Undulating Blade's spells) don't make its attacks limited.
- * @param {Item5e} item
- * @param {Activity} activity
- * @returns {boolean}
- */
-function isLimited(item, activity) {
-  if ( activity.requiresSpellSlot && activity.consumption?.spellSlot && (item.system.level > 0) ) return true;
-  if ( activity.consumption?.targets?.some(t => !t.hasZeroCost?.()) ) return true;
-  if ( activity.uses?.max ) return true;
-  return false;
 }

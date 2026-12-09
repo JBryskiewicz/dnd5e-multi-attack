@@ -441,3 +441,91 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   cursor: help;
 }
 .message .mam-features-wrap .mam-feature.refunded .mam-feature-info { opacity: 0.55; }
+
+/* Cards with additional weapons / spells: the list under the header and the icon on each row. */
+.message .mam-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0;
+  padding: 0;
+  font-size: var(--font-size-12);
+}
+.message .mam-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.message .mam-sources .mam-source-mastery { font-size: var(--font-size-11); }
+.message .mam-sources .content-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.message .mam-sources img,
+.message .mam-row .mam-row-source {
+  flex: 0 0 20px;
+  inline-size: 20px;
+  block-size: 20px;
+  border: none;
+  border-radius: 3px;
+  object-fit: cover;
+}
+.message .mam-sources .mam-source-count { font-weight: bold; }
+.message .mam-sources .mam-source-info {
+  margin-inline-start: auto;
+  color: var(--color-text-secondary);
+  cursor: help;
+}
+
+/* "Additional Attacks" part of the attack roll dialog. */
+.multi-attack-dialog .mam-extra { flex-wrap: wrap; }
+.multi-attack-dialog .mam-extra-options {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+}
+.multi-attack-dialog .mam-extra-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+}
+/* Target on the left, cast / attack mode pushed to the right. */
+.multi-attack-dialog .mam-extra-option.mam-extra-target { margin-inline-end: auto; }
+.multi-attack-dialog .mam-extra-option select {
+  flex: 0 0 auto;
+  inline-size: auto;
+  max-inline-size: 140px;
+  block-size: 22px;
+  font-size: var(--font-size-11);
+}
+.multi-attack-dialog .mam-drop-zone.mam-drop-compact {
+  min-block-size: 30px;
+  padding: 4px 8px;
+}
+.multi-attack-dialog .mam-extra + .mam-drop-zone { margin-block-start: 4px; }
+
+/* The Apply tray when it is the card's last element: same space below it as the features tray when collapsed. */
+.message multi-attack-damage-application:last-child {
+  display: block;
+  transition: margin-block-end 250ms ease;
+}
+.message multi-attack-damage-application:last-child:has(> .card-tray.collapsed) { margin-block-end: 8px; }
+
+/* Steppers only take the space they need, so names (targets, additional attacks, features) get the rest. */
+.multi-attack-dialog .multi-attack-count .form-group > .form-fields,
+.multi-attack-dialog .mam-feature > .form-fields {
+  flex: 0 0 auto;
+  inline-size: fit-content;
+}
+.multi-attack-dialog .multi-attack-count .form-group > label,
+.multi-attack-dialog .mam-feature > label {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}

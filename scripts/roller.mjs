@@ -1,6 +1,6 @@
 import { MESSAGE_TYPE, MODULE_ID, loc, setting } from "./constants.mjs";
 import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
-import { describeFeature, setCast, spendFeatures } from "./features.mjs";
+import { describeFeature, setCast, spendFeature, spendFeatures } from "./features.mjs";
 
 /**
  * @typedef MultiAttackConfig
@@ -63,9 +63,37 @@ export function resolveUsage(activity, usage) {
 }
 
 /**
+ * @typedef MultiAttackExtra
+ * An additional weapon, spell or feature rolled on the same card (dual wielding, War Magic...).
+ * @property {string} uuid        Item uuid.
+ * @property {string} activity    Id of its attack activity.
+ * @property {number} count       Number of attacks.
+ * @property {string} [mode]      Attack mode (oneHanded, offhand, thrown...).
+ * @property {string} [slot]      Spells: how it is paid for ("none", "free" or a spell slot key).
+ * @property {number} [scaling]   Spells: levels above the spell's level.
+ * @property {boolean} [limited]  Other items: each attack spends a use or charge.
+ * @property {number|null} [target]  Index of the target.
+ */
+
+/**
+ * Does using this activity consume something (a spell slot, uses, charges, ammunition...)? Then the native usage
+ * runs first. Only what the activity itself consumes counts: a weapon's charges spent by its other activities
+ * (Undulating Blade's spells) don't make its attacks limited.
+ * @param {Item5e} item
+ * @param {Activity} activity
+ * @returns {boolean}
+ */
+export function isLimited(item, activity) {
+  if ( activity.requiresSpellSlot && activity.consumption?.spellSlot && (item.system.level > 0) ) return true;
+  if ( activity.consumption?.targets?.some(t => !t.hasZeroCost?.()) ) return true;
+  if ( activity.uses?.max ) return true;
+  return false;
+}
+
+/**
  * Roll a number of attacks with an attack activity and post a single aggregated chat card.
  * @param {AttackActivity} activity
- * @param {MultiAttackConfig} config
+ * @param {MultiAttackConfig&{extras?: MultiAttackExtra[]}} config
  * @returns {Promise<ChatMessage|null>}
  */
 export async function performMultiAttack(activity, config) {
@@ -86,71 +114,64 @@ export async function performMultiAttack(activity, config) {
     ({ rollActivity, origin, scaling } = resolveUsage(activity, usage));
   }
 
-  // Native roll config builder, plus the choices made in the attack roll dialog.
-  const { advantageMode, situational } = config;
-  // Spells without attack rolls (Magic Missile) only roll damage: every hit is automatic.
-  const damageOnly = rollActivity.type !== "attack";
-  const nativeBuild = rollActivity._buildAttackConfig?.bind(rollActivity);
-  const buildConfig = (process, rollConfig, formData, index) => {
-    nativeBuild(process, rollConfig, formData, index);
-    if ( situational ) {
-      // Same position as in the native dialog: right after the d20.
-      rollConfig.parts.unshift("@situational");
-      rollConfig.data.situational = situational;
-    }
-    if ( advantageMode !== undefined ) rollConfig.options.advantageMode = advantageMode;
-  };
-
-  // One Automated Animations animation per card: only the first attack (and its damage) may trigger one.
-  const once = (index, fn) => (index === 0 ? fn() : withoutAutoAnimations(rollActivity, fn));
-
   const targets = config.targets ?? TargetsField.getDescriptors();
   const rolls = [];
   const rows = [];
-  let summary = {};
 
-  for ( const [index, target] of assignments.entries() ) {
-    // Capture the ammunition document before the attack, it might be destroyed by consumption.
-    const ammoItem = config.ammunition ? actor?.items.get(config.ammunition) : undefined;
+  // Primary attacks.
+  const summary = await rollRows(rollActivity, assignments, { ...config, targets, rolls, rows, source: null });
+  if ( summary.cancelled && !rows.length ) return null;
 
-    let attack;
-    if ( damageOnly ) attack = null;
-    else if ( (index === 0) && config.firstRoll ) attack = config.firstRoll;
-    else {
-      const attackConfig = {
-        target: Number.isInteger(target) ? (targets[target]?.ac ?? undefined) : undefined
-      };
-      if ( config.ability ) attackConfig.ability = config.ability;
-      if ( config.attackMode ) attackConfig.attackMode = config.attackMode;
-      if ( config.ammunition !== undefined ) attackConfig.ammunition = config.ammunition;
-      if ( config.mastery ) attackConfig.mastery = config.mastery;
-      const attackRolls = await once(index, () => rollActivity.rollAttack(attackConfig, {
-        configure: false, options: { buildConfig }
-      }, { create: false }));
-      attack = attackRolls?.[0];
+  // Additional weapons / spells (dual wielding, War Magic...). Each one is a source; its rows point to it.
+  const sources = [];
+  const max = Math.max(assignments.length, Number(config.max) || Infinity);
+  for ( const extra of config.extras ?? [] ) {
+    if ( summary.cancelled ) break;
+    if ( rows.length >= max ) break;
+    const extraItem = await fromUuid(extra.uuid);
+    const extraActivity = extraItem?.system.activities?.get(extra.activity);
+    if ( !extraActivity || (extraItem.actor !== actor) ) {
+      ui.notifications.warn(loc("MULTIATTACK.Extras.Missing", { name: extraItem?.name ?? extra.uuid }));
+      continue;
     }
-    if ( !attack && !damageOnly ) {
-      ui.notifications.warn(loc("MULTIATTACK.Warning.Cancelled", { n: index + 1 }));
-      break;
+    // Paid for directly, as chosen in the dialog (no usage dialog, no usage card): a spell slot for spells, a use or
+    // charge per attack for other limited items.
+    const extraScaling = Math.max(0, Number(extra.scaling) || 0);
+    let room = Math.min(Math.max(0, Number(extra.count) || 0), max - rows.length);
+    if ( !room ) continue;
+    const payment = extra.slot ? { uses: 1, slot: extra.slot, scaling: extraScaling }
+      : (extra.limited ?? isLimited(extraItem, extraActivity)) ? { uses: room } : null;
+    if ( payment && (payment.slot !== "none") ) {
+      const { spent } = await spendFeature(actor, { uuid: extraItem.uuid, activity: extraActivity.id, ...payment });
+      if ( !spent ) {
+        ui.notifications.warn(loc("MULTIATTACK.Extras.NotEnough", { name: extraItem.name }));
+        continue;
+      }
+      // Not enough uses or charges for every attack: only the paid ones are rolled.
+      if ( !payment.slot ) room = Math.min(room, spent);
     }
-    const { ability, ammunition, attackMode, mastery } = attack?.options ?? {};
-    summary = { ability, ammunition, attackMode, mastery, ammoItem };
-
-    const isCritical = attack?.isCritical === true;
-    const damageRolls = await once(index, () => rollActivity.rollDamage({
-      isCritical, ability, ammunition: ammoItem, attackMode
-    }, { configure: false }, { create: false })) ?? [];
-
-    const attackIndex = attack ? rolls.push(attack) - 1 : null;
-    const damageIndices = damageRolls.map(r => rolls.push(r) - 1);
-    rows.push({
-      attack: attackIndex,
-      damage: isCritical ? [] : damageIndices,
-      critDamage: isCritical ? damageIndices : [],
-      critical: null,
-      hit: null,
-      target: Number.isInteger(target) ? target : null
+    const extraRoll = extraScaling
+      ? (extraItem.scaledClone(extraScaling).system.activities.get(extraActivity.id) ?? extraActivity)
+      : extraActivity;
+    const extraTarget = Number.isInteger(extra.target) ? extra.target : (targets.length ? 0 : null);
+    const index = sources.length;
+    const extraSummary = await rollRows(extraRoll, Array(room).fill(extraTarget), {
+      advantageMode: config.advantageMode, situational: config.situational,
+      attackMode: extra.mode || undefined, targets, rolls, rows, source: index
     });
+    if ( !rows.some(r => r.source === index) ) continue;
+    sources.push({
+      item: extraItem.uuid,
+      activity: extraActivity.uuid,
+      name: extraItem.name,
+      img: extraItem.img,
+      ability: extraSummary.ability ?? null,
+      ammunition: extraSummary.ammunition || null,
+      mastery: extraSummary.mastery ?? null,
+      mode: extraSummary.attackMode ?? null,
+      scaling: extraScaling
+    });
+    if ( extraSummary.cancelled ) break;
   }
   if ( !rows.length ) return null;
 
@@ -174,7 +195,7 @@ export async function performMultiAttack(activity, config) {
 
   const messageData = {
     type: MESSAGE_TYPE,
-    flavor: loc("MULTIATTACK.Flavor", { item: item.name }),
+    flavor: loc("MULTIATTACK.Flavor", { item: [item.name, ...sources.map(s => s.name)].join(", ") }),
     speaker: ChatMessage.getSpeaker({ actor }),
     sound: CONFIG.sounds.dice,
     rolls: rolls.map(r => r.toJSON()),
@@ -189,6 +210,7 @@ export async function performMultiAttack(activity, config) {
       scaling,
       applicationOptions,
       rows,
+      sources,
       features
     },
     flags: {}
@@ -203,6 +225,88 @@ export async function performMultiAttack(activity, config) {
   }
 
   const message = await ChatMessage.implementation.create(messageData);
-  Hooks.callAll(`${MODULE_ID}.postMultiAttack`, message, { activity: rollActivity, rolls, rows });
+  Hooks.callAll(`${MODULE_ID}.postMultiAttack`, message, { activity: rollActivity, rolls, rows, sources });
   return message;
+}
+
+/**
+ * Roll attacks (and their damage) with one activity, appending to the card's rolls and rows.
+ * @param {AttackActivity|DamageActivity} rollActivity
+ * @param {(number|null)[]} assignments  Target index per attack.
+ * @param {object} options
+ * @param {TargetDescriptor5e[]} options.targets
+ * @param {Roll[]} options.rolls          Mutated.
+ * @param {object[]} options.rows         Mutated.
+ * @param {number|null} options.source    Index into the card's sources (null: the primary item).
+ * @returns {Promise<{ ability, ammunition, attackMode, mastery, ammoItem, cancelled: boolean }>}
+ */
+async function rollRows(rollActivity, assignments, config) {
+  const { targets, rolls, rows, source } = config;
+  const actor = rollActivity.item.actor;
+  // Native roll config builder, plus the choices made in the attack roll dialog.
+  const { advantageMode, situational } = config;
+  // Spells without attack rolls (Magic Missile) only roll damage: every hit is automatic.
+  const damageOnly = rollActivity.type !== "attack";
+  const nativeBuild = rollActivity._buildAttackConfig?.bind(rollActivity);
+  const buildConfig = (process, rollConfig, formData, index) => {
+    nativeBuild(process, rollConfig, formData, index);
+    if ( situational ) {
+      // Same position as in the native dialog: right after the d20.
+      rollConfig.parts.unshift("@situational");
+      rollConfig.data.situational = situational;
+    }
+    if ( advantageMode !== undefined ) rollConfig.options.advantageMode = advantageMode;
+  };
+
+  // One Automated Animations animation per weapon: only its first attack (and its damage) may trigger one.
+  const once = (index, fn) => (index === 0 ? fn() : withoutAutoAnimations(rollActivity, fn));
+
+  let summary = { cancelled: false };
+  for ( const [index, target] of assignments.entries() ) {
+    // Capture the ammunition document before the attack, it might be destroyed by consumption.
+    let ammoItem = config.ammunition ? actor?.items.get(config.ammunition) : undefined;
+
+    let attack;
+    if ( damageOnly ) attack = null;
+    else if ( (index === 0) && config.firstRoll ) attack = config.firstRoll;
+    else {
+      const attackConfig = {
+        target: Number.isInteger(target) ? (targets[target]?.ac ?? undefined) : undefined
+      };
+      if ( config.ability ) attackConfig.ability = config.ability;
+      if ( config.attackMode ) attackConfig.attackMode = config.attackMode;
+      if ( config.ammunition !== undefined ) attackConfig.ammunition = config.ammunition;
+      if ( config.mastery ) attackConfig.mastery = config.mastery;
+      const attackRolls = await once(index, () => rollActivity.rollAttack(attackConfig, {
+        configure: false, options: { buildConfig }
+      }, { create: false }));
+      attack = attackRolls?.[0];
+    }
+    if ( !attack && !damageOnly ) {
+      ui.notifications.warn(loc("MULTIATTACK.Warning.Cancelled", { n: rows.length + 1 }));
+      summary.cancelled = true;
+      break;
+    }
+    const { ability, ammunition, attackMode, mastery } = attack?.options ?? {};
+    ammoItem ??= ammunition ? actor?.items.get(ammunition) : undefined;
+    summary = { ability, ammunition, attackMode, mastery, ammoItem, cancelled: false };
+
+    const isCritical = attack?.isCritical === true;
+    const damageRolls = await once(index, () => rollActivity.rollDamage({
+      isCritical, ability, ammunition: ammoItem, attackMode
+    }, { configure: false }, { create: false })) ?? [];
+
+    const attackIndex = attack ? rolls.push(attack) - 1 : null;
+    const damageIndices = damageRolls.map(r => rolls.push(r) - 1);
+    rows.push({
+      attack: attackIndex,
+      damage: isCritical ? [] : damageIndices,
+      critDamage: isCritical ? damageIndices : [],
+      critical: null,
+      hit: null,
+      target: Number.isInteger(target) ? target : null,
+      source
+    });
+  }
+  return summary;
 }

@@ -566,26 +566,34 @@ export function wireFeatures(app, state) {
     if ( input ) input.value = feature.uses;
   });
 
-  // Drag & drop of items (or activities) from the actor's sheet, anywhere on the dialog.
+  // Drag & drop of items (or activities) from the actor's sheet, anywhere on the dialog. Drops on another drop zone,
+  // or of things that attack, may be taken by `state.routeDrop` (additional attacks).
   if ( !root.dataset.mamDrop ) {
     root.dataset.mamDrop = "true";
+    const highlight = zone => root.querySelectorAll(".mam-drop-zone").forEach(z => {
+      z.classList.toggle("drag-over", z === zone);
+    });
     root.addEventListener("dragover", event => {
       event.preventDefault();
-      root.querySelector(".mam-drop-zone")?.classList.add("drag-over");
+      highlight(event.target.closest?.(".mam-drop-zone") ?? null);
     });
     root.addEventListener("dragleave", event => {
       if ( root.contains(event.relatedTarget) ) return;
-      root.querySelector(".mam-drop-zone")?.classList.remove("drag-over");
+      highlight(null);
     });
     root.addEventListener("drop", async event => {
-      root.querySelector(".mam-drop-zone")?.classList.remove("drag-over");
+      highlight(null);
       const data = foundry.applications.ux.TextEditor.implementation.getDragEventData(event);
       if ( !["Item", "Activity"].includes(data?.type) || !data.uuid ) return;
       event.preventDefault();
       event.stopPropagation();
       const doc = await fromUuid(data.uuid);
       const item = data.type === "Activity" ? doc?.item : doc;
-      if ( attach(state, item, data.type === "Activity" ? doc?.id : undefined) ) rerender();
+      const activityId = data.type === "Activity" ? doc?.id : undefined;
+      // The application clones its options: read the live state from it.
+      const live = app.options.multiAttackFeatures ?? state;
+      if ( await live.routeDrop?.(event, item, activityId) ) return;
+      if ( attach(live, item, activityId) ) app.render({ parts: ["multiAttackFeatures"] });
     });
   }
 }

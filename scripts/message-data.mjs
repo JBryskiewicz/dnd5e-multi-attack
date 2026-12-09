@@ -25,6 +25,7 @@ export function createMessageDataClass() {
    * @property {"hit"|"miss"|null} hit  Manual hit/miss override.
    * @property {number|null} target     Index into `targets` this attack is aimed at.
    * @property {boolean} voided         The attack was taken back (e.g. its feature was refunded): no hit, no damage.
+   * @property {number|null} source     Index into `sources` (an additional weapon or spell), null for the card's item.
    * @property {MultiAttackRider[]} riders  Extra damage from attached features added to this attack.
    */
 
@@ -64,11 +65,24 @@ export function createMessageDataClass() {
           hit: new StringField({ choices: ["hit", "miss"], blank: false, initial: null, nullable: true }),
           target: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
           voided: new BooleanField({ initial: false }),
+          // Index into `sources` when an additional weapon or spell made this attack. Null: the card's own item.
+          source: new NumberField({ integer: true, min: 0, initial: null, nullable: true }),
           riders: new ArrayField(new SchemaField({
             feature: new NumberField({ integer: true, min: 0, nullable: false, required: true }),
             damage: indices(),
             critDamage: indices()
           }))
+        })),
+        sources: new ArrayField(new SchemaField({
+          item: new StringField({ blank: false, required: true }),
+          activity: new StringField({ blank: false, required: true }),
+          name: new StringField(),
+          img: new StringField(),
+          ability: new StringField({ blank: false, initial: null, nullable: true }),
+          ammunition: new DocumentIdField({ initial: null, nullable: true }),
+          mastery: new StringField({ blank: false, initial: null, nullable: true }),
+          mode: new StringField({ blank: false, initial: null, nullable: true }),
+          scaling: new NumberField({ integer: true, min: 0, initial: 0 })
         })),
         features: new ArrayField(new SchemaField({
           uuid: new StringField({ blank: false, required: true }),
@@ -176,6 +190,36 @@ export function createMessageDataClass() {
      */
     getAttackRoll(row) {
       return Number.isInteger(row?.attack) ? this.parent.rolls[row.attack] : undefined;
+    }
+
+    /**
+     * The additional weapon or spell that made a row, or the card's own values for its item.
+     * @param {MultiAttackRow} row
+     * @returns {{ ability: string|null, ammunition: string|null, mastery: string|null, mode: string|null,
+     *   scaling: number, name?: string, img?: string, item?: string, activity?: string, extra: boolean }}
+     */
+    getRowSource(row) {
+      const source = Number.isInteger(row?.source) ? this.sources[row.source] : null;
+      if ( source ) return { ...source, extra: true };
+      return {
+        ability: this.ability, ammunition: this.ammunition, mastery: this.mastery, mode: this.mode,
+        scaling: this.scaling, extra: false
+      };
+    }
+
+    /**
+     * The (scaled) activity that rolls a row's damage.
+     * @param {MultiAttackRow} row
+     * @returns {Activity|null}
+     */
+    getSourceActivity(row) {
+      const source = Number.isInteger(row?.source) ? this.sources[row.source] : null;
+      if ( !source ) return this.parent.getAssociatedActivity({ scaled: true }) ?? null;
+      const activity = fromUuidSync(source.activity, { strict: false });
+      if ( !activity ) return null;
+      return source.scaling
+        ? (activity.item.scaledClone(source.scaling).system.activities.get(activity.id) ?? activity)
+        : activity;
     }
 
     /**
@@ -501,7 +545,7 @@ export function createMessageDataClass() {
      * @param {Roll[]} rolls  Mutated: new rolls are appended.
      */
     async #ensureDamage(rows, rolls) {
-      let activity;
+      const activities = new Map();
       const riderActivities = new Map();
       for ( const row of rows ) {
         // Riders: roll the version needed (normal / critical), keeping the dice already rolled for the other one.
@@ -543,15 +587,18 @@ export function createMessageDataClass() {
         const key = crit ? "critDamage" : "damage";
         const other = crit ? "damage" : "critDamage";
         if ( row[key]?.length || !row[other]?.length ) continue;
-        activity ??= this.parent.getAssociatedActivity({ scaled: true });
+        const source = this.getRowSource(row);
+        const sourceKey = Number.isInteger(row.source) ? row.source : "main";
+        if ( !activities.has(sourceKey) ) activities.set(sourceKey, this.getSourceActivity(row));
+        const activity = activities.get(sourceKey);
         if ( !activity ) {
           ui.notifications.warn("MULTIATTACK.Warning.MissingActivity", { localize: true });
-          return;
+          continue;
         }
-        const ammunition = this.ammunition ? activity.actor?.items.get(this.ammunition) : undefined;
+        const ammunition = source.ammunition ? activity.actor?.items.get(source.ammunition) : undefined;
         // A retroactive change on an existing card never plays another Automated Animations animation.
         const created = await withoutAutoAnimations(activity, () => activity.rollDamage({
-          isCritical: crit, ability: this.ability ?? undefined, ammunition, attackMode: this.mode ?? undefined
+          isCritical: crit, ability: source.ability ?? undefined, ammunition, attackMode: source.mode ?? undefined
         }, { configure: false }, { create: false }));
         if ( !created?.length ) continue;
         const previous = row[other].map(i => rolls[i]);
@@ -750,6 +797,7 @@ export function createMessageDataClass() {
       };
       const mastery = CONFIG.DND5E.weaponMasteries[this.mastery];
       if ( mastery && !isPrivate ) context.mastery = { label: mastery.label, reference: mastery.reference };
+
       context.rows = {
         properties: {
           entries: (activity?.getActionLabel?.(this.mode) ?? []).map(label => ({ label })),
@@ -757,6 +805,35 @@ export function createMessageDataClass() {
           label: "DND5E.CHATMESSAGE.Row.Properties"
         }
       };
+
+      // Additional weapons & spells: listed under the header, and marked on their rows.
+      const multiSource = this.sources.length > 0;
+      if ( multiSource && !isPrivate ) {
+        const count = i => this.rows.filter(r => r.source === i).length;
+        const mainCount = this.rows.filter(r => !Number.isInteger(r.source)).length;
+        // Each weapon / spell with its own properties (Melee Weapon, Off-Hand...) and its mastery, linked to its rules.
+        const describe = (a, mode, masteryKey) => {
+          const m = CONFIG.DND5E.weaponMasteries[masteryKey];
+          const tags = a?.getActionLabel?.(mode) ?? [];
+          return {
+            // Properties go in the info icon's tooltip, to keep the list tidy.
+            info: tags.map(t => foundry.utils.escapeHTML(t)).join("<br>"),
+            infoLabel: tags.join(", "),
+            mastery: m ? { label: m.label, reference: m.reference } : null
+          };
+        };
+        context.sources = [
+          { name: item?.name ?? "", img: item?.img, uuid: item?.uuid, count: mainCount,
+            ...describe(activity, this.mode, this.mastery) },
+          ...this.sources.map((s, i) => ({
+            name: s.name, img: s.img, uuid: s.item, count: count(i),
+            ...describe(fromUuidSync(s.activity, { strict: false }), s.mode, s.mastery)
+          }))
+        ];
+        // Masteries and properties are shown per weapon instead.
+        delete context.mastery;
+        delete context.rows.properties;
+      }
 
       // Attack rows.
       const evaluations = this.rows.map(row => this.evaluateRow(row, { reveal }));
@@ -810,9 +887,14 @@ export function createMessageDataClass() {
           label: loc("MULTIATTACK.Card.Missed")
         } : null);
 
+        const rowSource = multiSource && !isPrivate ? (Number.isInteger(row.source) ? this.sources[row.source]
+          : { name: item?.name, img: item?.img }) : null;
+        if ( rowSource ) tooltip.splice(1, 0, foundry.utils.escapeHTML(rowSource.name ?? ""));
+
         return {
           index,
           n: index + 1,
+          source: rowSource,
           applied,
           blocked,
           voided,
