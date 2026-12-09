@@ -177,21 +177,24 @@ export function templateFeatures(actor, template) {
  */
 
 /**
- * Rendering context of the template select (top of the dialog).
+ * Rendering context of the template row (top of the dialog). Shown when the actor has templates, or when the user may
+ * save one.
  * @param {TemplateState} state
  * @returns {object}
  */
 export function templateSelectContext(state) {
   const templates = getTemplates(state.actor);
+  const canEdit = !!templateOwner(state.actor)?.isOwner;
   return {
     loaded: state.loaded,
-    canEdit: templateOwner(state.actor)?.isOwner,
+    canEdit,
+    visible: canEdit || (templates.length > 0),
     templates: templates.map(t => ({ value: t.id, label: t.name, selected: t.id === state.loaded }))
   };
 }
 
 /**
- * What the save row should offer for the current setup.
+ * What can be saved for the current setup.
  * @param {TemplateState} state
  * @returns {{ mode: "hidden"|"new"|"update", name?: string }}
  */
@@ -205,20 +208,41 @@ function saveMode(state) {
 }
 
 /**
- * Show the right buttons in the save row for the current setup.
+ * Show the template row's buttons for the current setup: a save button when saving is the only action (nothing
+ * loaded, setup not saved), the menu button (⋮) when a template is loaded, nothing when the setup matches a saved
+ * template that is not loaded.
  * @param {HTMLElement} root
  * @param {TemplateState} state
  */
 export function refreshSaveRow(root, state) {
-  const row = root?.querySelector(".multi-attack-template-save");
+  const row = root?.querySelector(".multi-attack-template");
   if ( !row ) return;
-  const { mode, name } = saveMode(state);
-  row.hidden = mode === "hidden";
-  row.querySelector('[data-template-action="save"]').hidden = mode !== "new";
-  const update = row.querySelector('[data-template-action="update"]');
-  update.hidden = mode !== "update";
-  if ( name ) update.querySelector("span").textContent = loc("MULTIATTACK.Templates.Update", { name });
-  row.querySelector('[data-template-action="saveNew"]').hidden = mode !== "update";
+  const { mode } = saveMode(state);
+  const save = row.querySelector('[data-template-action="save"]');
+  if ( save ) save.hidden = mode !== "new";
+  const menu = row.querySelector('[data-template-action="menu"]');
+  if ( menu ) menu.hidden = !getTemplates(state.actor).some(t => t.id === state.loaded);
+  row.classList.toggle("modified", mode === "update");
+}
+
+/**
+ * Entries of the loaded template's menu (⋮): Update and Save as new when it was changed, Rename, Delete.
+ * @param {TemplateState} state
+ * @param {function(string): Promise} run
+ * @returns {object[]}
+ */
+function menuEntries(state, run) {
+  const changed = () => saveMode(state).mode === "update";
+  return [
+    { label: "MULTIATTACK.Templates.UpdateShort", icon: '<i class="fa-solid fa-floppy-disk fa-fw"></i>',
+      visible: changed, onClick: () => run("update") },
+    { label: "MULTIATTACK.Templates.SaveNew", icon: '<i class="fa-solid fa-copy fa-fw"></i>',
+      visible: changed, onClick: () => run("saveNew") },
+    { label: "MULTIATTACK.Templates.RenameShort", icon: '<i class="fa-solid fa-pen fa-fw"></i>',
+      onClick: () => run("rename") },
+    { label: "MULTIATTACK.Templates.DeleteShort", icon: '<i class="fa-solid fa-trash fa-fw"></i>',
+      onClick: () => run("delete") }
+  ].map(e => ({ ...e, group: "template" }));
 }
 
 /**
@@ -258,69 +282,71 @@ export function wireTemplates(app, state) {
   if ( !root ) return;
   const rerenderSelect = () => app.render({ parts: ["multiAttackTemplate"] });
 
-  const select = root.querySelector(".multi-attack-template");
-  if ( select && !select.dataset.wired ) {
-    select.dataset.wired = "true";
-    for ( const type of ["change", "input"] ) select.addEventListener(type, event => {
+  const row = root.querySelector(".multi-attack-template");
+  if ( row && !row.dataset.wired ) {
+    row.dataset.wired = "true";
+    for ( const type of ["change", "input"] ) row.addEventListener(type, event => {
       event.stopPropagation();
       if ( (type !== "change") || !event.target.matches("select[data-template-select]") ) return;
       const template = getTemplates(state.actor).find(t => t.id === event.target.value);
       if ( template ) state.load(template);
       else {
         state.loaded = null;
-        refreshSaveRow(root, state);
         rerenderSelect();
       }
     });
-    select.addEventListener("click", async event => {
-      const button = event.target.closest("button[data-template-action]");
-      if ( !button ) return;
-      event.preventDefault();
-      const template = getTemplates(state.actor).find(t => t.id === state.loaded);
-      if ( !template ) return;
-      if ( button.dataset.templateAction === "rename" ) {
-        const name = await askName(loc("MULTIATTACK.Templates.Rename"), template.name);
-        if ( !name ) return;
-        await saveTemplate(state.actor, { ...template, name });
-      } else if ( button.dataset.templateAction === "delete" ) {
-        const ok = await foundry.applications.api.DialogV2.confirm({
-          window: { title: loc("MULTIATTACK.Templates.Delete") },
-          content: `<p>${loc("MULTIATTACK.Templates.DeleteConfirm", { name: foundry.utils.escapeHTML(template.name) })}</p>`,
-          rejectClose: false
-        });
-        if ( !ok ) return;
-        await deleteTemplate(state.actor, template.id);
-        state.loaded = null;
+    const run = async action => {
+      const loaded = getTemplates(state.actor).find(t => t.id === state.loaded);
+      switch ( action ) {
+        case "save":
+        case "saveNew":
+        case "update": {
+          const current = state.current();
+          let template;
+          if ( action === "update" ) {
+            if ( !loaded ) return;
+            template = { ...loaded, ...current };
+          } else {
+            const name = await askName(loc("MULTIATTACK.Templates.Save"));
+            if ( !name ) return;
+            template = { id: foundry.utils.randomID(), name, ...current };
+          }
+          if ( !(await saveTemplate(state.actor, template)) ) return;
+          ui.notifications.info(loc("MULTIATTACK.Templates.Saved", { name: template.name }));
+          state.loaded = template.id;
+          break;
+        }
+        case "rename": {
+          if ( !loaded ) return;
+          const name = await askName(loc("MULTIATTACK.Templates.Rename"), loaded.name);
+          if ( !name ) return;
+          await saveTemplate(state.actor, { ...loaded, name });
+          break;
+        }
+        case "delete": {
+          if ( !loaded ) return;
+          const ok = await foundry.applications.api.DialogV2.confirm({
+            window: { title: loc("MULTIATTACK.Templates.Delete") },
+            content: `<p>${loc("MULTIATTACK.Templates.DeleteConfirm", { name: foundry.utils.escapeHTML(loaded.name) })}</p>`,
+            rejectClose: false
+          });
+          if ( !ok ) return;
+          await deleteTemplate(state.actor, loaded.id);
+          state.loaded = null;
+          break;
+        }
       }
       rerenderSelect();
-      refreshSaveRow(root, state);
+    };
+    row.addEventListener("click", event => {
+      const button = event.target.closest('button[data-template-action="save"]');
+      if ( !button ) return;
+      event.preventDefault();
+      run("save");
     });
-  }
-
-  const save = root.querySelector(".multi-attack-template-save");
-  if ( save && !save.dataset.wired ) {
-    save.dataset.wired = "true";
-    save.addEventListener("click", async event => {
-      const button = event.target.closest("button[data-template-action]");
-      if ( !button ) return;
-      event.preventDefault();
-      const action = button.dataset.templateAction;
-      const current = state.current();
-      let template;
-      if ( action === "update" ) {
-        const loaded = getTemplates(state.actor).find(t => t.id === state.loaded);
-        if ( !loaded ) return;
-        template = { ...loaded, ...current };
-      } else {
-        const name = await askName(loc("MULTIATTACK.Templates.Save"));
-        if ( !name ) return;
-        template = { id: foundry.utils.randomID(), name, ...current };
-      }
-      if ( !(await saveTemplate(state.actor, template)) ) return;
-      ui.notifications.info(loc("MULTIATTACK.Templates.Saved", { name: template.name }));
-      state.loaded = template.id;
-      rerenderSelect();
-      refreshSaveRow(root, state);
+    const Menu = dnd5e.applications.ContextMenu5e ?? foundry.applications.ux.ContextMenu;
+    new Menu(row, '[data-template-action="menu"]', menuEntries(state, run), {
+      eventName: "click", jQuery: false, fixed: true
     });
   }
 

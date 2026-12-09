@@ -26,7 +26,7 @@ Hooks.once("init", () => {
   if ( Array.isArray(TRAY_TYPES) && !TRAY_TYPES.includes(TRAY_TAG) ) TRAY_TYPES.push(TRAY_TAG);
 
   foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.dialog, TEMPLATES.extras, TEMPLATES.features,
-    TEMPLATES.templateSave, TEMPLATES.templateSelect]);
+    TEMPLATES.templateSelect]);
 
   // Public API: game.modules.get("dnd5e-multi-attack").api
   game.modules.get(MODULE_ID).api = {

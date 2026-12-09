@@ -164,7 +164,6 @@ function dialogClasses() {
       const { formulas, configuration, buttons, ...rest } = AttackRollConfigurationDialog.PARTS;
       return {
         multiAttackTemplate: { template: TEMPLATES.templateSelect },
-        multiAttackSave: { template: TEMPLATES.templateSave },
         formulas, multiAttack: { template }, configuration, ...rest,
         multiAttackExtras: { template: TEMPLATES.extras },
         multiAttackFeatures: { template: TEMPLATES.features },
@@ -178,10 +177,7 @@ function dialogClasses() {
       if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
       if ( !this.options.multiAttackFeatures ) delete parts.multiAttackFeatures;
       if ( !this.options.multiAttackExtras ) delete parts.multiAttackExtras;
-      if ( !this.options.multiAttackTemplates ) {
-        delete parts.multiAttackTemplate;
-        delete parts.multiAttackSave;
-      }
+      if ( !this.options.multiAttackTemplates ) delete parts.multiAttackTemplate;
       return parts;
     }
 

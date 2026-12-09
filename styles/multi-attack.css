@@ -530,7 +530,7 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   min-inline-size: 0;
 }
 
-/* Templates: select at the top of the dialog, save row above the roll buttons. */
+/* Templates: one row at the top of the dialog (select, save / update / save as new, rename, delete icons). */
 .multi-attack-dialog .multi-attack-template[hidden] { display: none; }
 .multi-attack-dialog .multi-attack-template .form-fields { gap: 4px; flex-wrap: nowrap; }
 .multi-attack-dialog .multi-attack-template select { flex: 1 1 auto; min-inline-size: 0; }
@@ -544,19 +544,10 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   justify-content: center;
   font-size: var(--font-size-11);
 }
-/* Right under the Template select: Update on the left, Save as new on the right. */
-.multi-attack-dialog .multi-attack-template-save {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-}
-.multi-attack-dialog .multi-attack-template-save[hidden],
-.multi-attack-dialog .multi-attack-template-save [hidden] { display: none; }
-.multi-attack-dialog .mam-template-button {
-  flex: 0 0 auto;
-  inline-size: auto;
-  block-size: 24px;
-  padding: 0 8px;
-  gap: 4px;
-  font-size: var(--font-size-11);
+.multi-attack-dialog .multi-attack-template .mam-step[hidden] { display: none; }
+/* A loaded template that was changed: the select and the menu button are marked. */
+.multi-attack-dialog .multi-attack-template.modified select { font-style: italic; }
+.multi-attack-dialog .multi-attack-template.modified [data-template-action="menu"] {
+  border-color: var(--dnd5e-color-gold, var(--color-border-highlight));
+  color: var(--dnd5e-color-gold, inherit);
 }
