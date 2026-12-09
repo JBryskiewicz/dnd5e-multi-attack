@@ -1,9 +1,31 @@
 <div class="multi-attack-count" data-max="{{ ma.max }}">
-    {{#if ma.targets.length}}
+    {{#if ma.readonly}}
+    {{!-- The usage (cast) dialog already asked the number: only show it, with the attack configuration button. --}}
+    <div class="form-group">
+        <label>{{ localize "MULTIATTACK.Dialog.Count" }}</label>
+        <div class="form-fields mam-stepper">
+            <span class="mam-count-fixed">{{ ma.total }}</span>
+            {{#if ma.config}}
+            <button type="button" class="mam-config-toggle" data-mam-config aria-pressed="false"
+                    data-tooltip="{{ localize "MULTIATTACK.Config.Title" }}"
+                    aria-label="{{ localize "MULTIATTACK.Config.Title" }}">
+                <i class="fa-solid fa-gear" inert></i>
+            </button>
+            {{/if}}
+        </div>
+    </div>
+    {{else if ma.targets.length}}
     <fieldset>
         <legend>
             {{ localize "MULTIATTACK.Dialog.PerTarget" }}
             <span class="mam-dialog-total" data-total>{{ ma.total }} / {{ ma.max }}</span>
+            {{#if ma.config}}
+            <button type="button" class="mam-config-toggle" data-mam-config aria-pressed="false"
+                    data-tooltip="{{ localize "MULTIATTACK.Config.Title" }}"
+                    aria-label="{{ localize "MULTIATTACK.Config.Title" }}">
+                <i class="fa-solid fa-gear" inert></i>
+            </button>
+            {{/if}}
         </legend>
         {{#each ma.targets}}
         <div class="form-group mam-target">
@@ -41,6 +63,13 @@
                     aria-label="{{ localize "MULTIATTACK.Dialog.Increase" }}">
                 <i class="fa-solid fa-plus" inert></i>
             </button>
+            {{#if ma.config}}
+            <button type="button" class="mam-config-toggle" data-mam-config aria-pressed="false"
+                    data-tooltip="{{ localize "MULTIATTACK.Config.Title" }}"
+                    aria-label="{{ localize "MULTIATTACK.Config.Title" }}">
+                <i class="fa-solid fa-gear" inert></i>
+            </button>
+            {{/if}}
         </div>
     </div>
     {{#if ma.boxed}}</fieldset>{{/if}}

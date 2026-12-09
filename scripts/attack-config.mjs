@@ -1,0 +1,367 @@
+import { loc } from "./constants.mjs";
+
+/**
+ * Attack configuration: a drawer on the right of the Multi Attack dialog with one row per attack.
+ * Rows can be dragged to change the order the attacks are rolled and listed in, and each has an advantage and a
+ * disadvantage toggle. How many attacks there are is still decided in the dialog itself.
+ *
+ * @typedef AttackSlot
+ * @property {string} key   Where the attack comes from: "main", "main:<target index>" or "x:<item uuid>:<activity id>".
+ * @property {number} adv   1 advantage, -1 disadvantage, 0 normal.
+ *
+ * @typedef AttackSource
+ * @property {string} key
+ * @property {number} index   0 for the main item, 1 + position for additional attacks.
+ * @property {number} count   Attacks it currently makes.
+ * @property {string} name
+ * @property {string} img
+ * @property {string} detail  Attack mode and target, when known.
+ *
+ * @typedef AttackConfigState
+ * @property {AttackSlot[]} seq
+ * @property {boolean} custom     The order was changed by hand.
+ * @property {boolean} open       Is the drawer shown?
+ * @property {boolean} keepModes  Templates saved from this dialog include the roll modes per attack.
+ * @property {boolean} single     The dialog shows a single Roll button (some attack has its own roll mode).
+ * @property {object|null} pending  Template whose order and roll modes are applied on the next read.
+ * @property {boolean} [loading]  A template is being loaded: the form is not up to date yet.
+ */
+
+const DRAWER_WIDTH = 290;
+
+/* -------------------------------------------- */
+/*  Sequence                                    */
+/* -------------------------------------------- */
+
+/**
+ * Keys of the attacks in their default order: the main item's, then each additional attack's.
+ * @param {AttackSource[]} sources
+ * @returns {string[]}
+ */
+function naturalKeys(sources) {
+  return sources.flatMap(s => Array(Math.max(0, s.count)).fill(s.key));
+}
+
+/**
+ * Bring the sequence in line with the number of attacks of each source.
+ * Default order: rebuilt, keeping each attack's roll mode. Custom order: surplus attacks are removed from the end,
+ * new ones are added at the end.
+ * @param {AttackConfigState} cfg
+ * @param {AttackSource[]} sources
+ */
+export function reconcile(cfg, sources) {
+  const natural = naturalKeys(sources);
+  if ( !cfg.custom ) {
+    const modes = {};
+    for ( const slot of cfg.seq ) (modes[slot.key] ??= []).push(slot.adv);
+    const seen = {};
+    cfg.seq = natural.map(key => {
+      const n = seen[key] = (seen[key] ?? -1) + 1;
+      return { key, adv: modes[key]?.[n] ?? 0 };
+    });
+    return;
+  }
+  const want = new Map(sources.map(s => [s.key, Math.max(0, s.count)]));
+  const have = new Map();
+  for ( const slot of cfg.seq ) have.set(slot.key, (have.get(slot.key) ?? 0) + 1);
+  for ( let i = cfg.seq.length - 1; i >= 0; i-- ) {
+    const key = cfg.seq[i].key;
+    if ( have.get(key) > (want.get(key) ?? 0) ) {
+      cfg.seq.splice(i, 1);
+      have.set(key, have.get(key) - 1);
+    }
+  }
+  for ( const [key, count] of want ) {
+    for ( let n = have.get(key) ?? 0; n < count; n++ ) cfg.seq.push({ key, adv: 0 });
+  }
+  cfg.custom = cfg.seq.some((slot, i) => slot.key !== natural[i]);
+}
+
+/**
+ * Does some attack have its own roll mode?
+ * @param {AttackConfigState} cfg
+ * @returns {boolean}
+ */
+export function hasModes(cfg) {
+  return cfg.seq.some(slot => slot.adv);
+}
+
+/**
+ * Apply a template's order and (when it keeps them) roll modes.
+ * @param {AttackConfigState} cfg
+ * @param {import("./templates.mjs").MultiAttackTemplate} template
+ * @param {(AttackSource&{tpl: number})[]} sources  `tpl`: the source's index in the template (0 main, 1 + extra).
+ */
+export function applyTemplate(cfg, template, sources) {
+  const natural = [
+    ...Array(Math.max(0, Number(template.count) || 0)).fill(0),
+    ...(template.extras ?? []).flatMap((e, i) => Array(Math.max(0, Number(e.count) || 0)).fill(i + 1))
+  ];
+  const order = template.order?.length ? template.order : natural;
+  const modes = template.keepModes ? (template.modes ?? []) : [];
+  const queues = new Map();
+  for ( const source of sources ) {
+    if ( !queues.has(source.tpl) ) queues.set(source.tpl, []);
+    queues.get(source.tpl).push(...Array(Math.max(0, source.count)).fill(source.key));
+  }
+  cfg.seq = [];
+  order.forEach((index, i) => {
+    const key = queues.get(index)?.shift();
+    if ( key ) cfg.seq.push({ key, adv: Math.sign(Number(modes[i]) || 0) });
+  });
+  cfg.custom = !!template.order?.length;
+  cfg.keepModes = !!template.keepModes;
+  reconcile(cfg, sources);
+}
+
+/* -------------------------------------------- */
+/*  Drawer                                      */
+/* -------------------------------------------- */
+
+let dragged = null;
+
+/**
+ * Build one row of the drawer.
+ * @param {AttackSlot} slot
+ * @param {number} index
+ * @param {AttackSource|undefined} source
+ * @returns {HTMLLIElement}
+ */
+function buildRow(slot, index, source) {
+  const li = document.createElement("li");
+  li.className = "mam-config-row";
+  li.draggable = true;
+  li.dataset.index = String(index);
+  if ( slot.adv > 0 ) li.classList.add("advantage");
+  else if ( slot.adv < 0 ) li.classList.add("disadvantage");
+
+  const grip = document.createElement("i");
+  grip.className = "fa-solid fa-grip-vertical mam-config-grip";
+  grip.dataset.tooltip = loc("MULTIATTACK.Config.Drag");
+
+  const n = document.createElement("span");
+  n.className = "mam-config-n";
+  n.textContent = String(index + 1);
+
+  const img = document.createElement("img");
+  img.src = source?.img ?? "icons/svg/sword.svg";
+  img.alt = "";
+  img.draggable = false;
+
+  const name = document.createElement("span");
+  name.className = "mam-config-name";
+  const title = document.createElement("span");
+  title.textContent = source?.name ?? "";
+  name.append(title);
+  if ( source?.detail ) {
+    const detail = document.createElement("small");
+    detail.textContent = source.detail;
+    name.append(detail);
+  }
+
+  const toggle = (adv, icon, label) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `mam-config-mode ${adv > 0 ? "adv" : "dis"}`;
+    button.dataset.configAdv = String(adv);
+    button.setAttribute("aria-pressed", String(slot.adv === adv));
+    button.setAttribute("aria-label", loc(label));
+    button.dataset.tooltip = loc(label);
+    button.innerHTML = `<i class="fa-solid ${icon}" inert></i>`;
+    return button;
+  };
+
+  li.append(grip, n, img, name,
+    toggle(1, "fa-angles-up", "MULTIATTACK.Context.Advantage"),
+    toggle(-1, "fa-angles-down", "MULTIATTACK.Context.Disadvantage"));
+  return li;
+}
+
+/**
+ * Create the drawer once per dialog and wire it.
+ * @param {ApplicationV2} app  The Multi Attack roll dialog (has `_sequence()` and `options.multiAttackConfig`).
+ * @returns {HTMLElement}
+ */
+function ensureDrawer(app) {
+  const root = app.element;
+  let drawer = root.querySelector(":scope > .mam-config");
+  if ( drawer ) return drawer;
+
+  drawer = document.createElement("aside");
+  drawer.className = "mam-config";
+  drawer.hidden = true;
+  drawer.innerHTML = `
+    <header>
+      <h4>${loc("MULTIATTACK.Config.Title")}</h4>
+      <button type="button" class="mam-config-keep" data-config-action="keep" aria-pressed="false"
+              data-tooltip="${loc("MULTIATTACK.Config.KeepModes")}" aria-label="${loc("MULTIATTACK.Config.KeepModes")}">
+        <i class="fa-solid fa-floppy-disk" inert></i>
+      </button>
+      <button type="button" class="mam-config-reset" data-config-action="reset"
+              data-tooltip="${loc("MULTIATTACK.Config.Reset")}" aria-label="${loc("MULTIATTACK.Config.Reset")}">
+        <i class="fa-solid fa-rotate-left" inert></i>
+      </button>
+    </header>
+    <p class="hint">${loc("MULTIATTACK.Config.Hint")}</p>
+    <ol class="mam-config-list"></ol>`;
+  root.append(drawer);
+  const cfg = () => app.options.multiAttackConfig;
+
+  drawer.addEventListener("click", event => {
+    const mode = event.target.closest("button[data-config-adv]");
+    if ( mode ) {
+      event.preventDefault();
+      const slot = cfg().seq[Number(mode.closest("[data-index]").dataset.index)];
+      const adv = Number(mode.dataset.configAdv);
+      if ( slot ) slot.adv = (slot.adv === adv) ? 0 : adv;
+      return refreshConfig(app);
+    }
+    if ( event.target.closest('[data-config-action="keep"]') ) {
+      event.preventDefault();
+      cfg().keepModes = !cfg().keepModes;
+      return refreshConfig(app);
+    }
+    if ( event.target.closest('[data-config-action="reset"]') ) {
+      event.preventDefault();
+      cfg().custom = false;
+      for ( const slot of cfg().seq ) slot.adv = 0;
+      refreshConfig(app);
+    }
+  });
+
+  // Reordering by drag & drop. Nothing here is an item drop: keep it away from the dialog's own drop handling.
+  const clearMarks = () => drawer.querySelectorAll(".drop-before, .drop-after, .dragging").forEach(el => {
+    el.classList.remove("drop-before", "drop-after", "dragging");
+  });
+  drawer.addEventListener("dragstart", event => {
+    const row = event.target.closest?.(".mam-config-row");
+    if ( !row ) return;
+    dragged = { app, index: Number(row.dataset.index) };
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", "");
+    row.classList.add("dragging");
+  });
+  drawer.addEventListener("dragend", () => {
+    dragged = null;
+    clearMarks();
+  });
+  drawer.addEventListener("dragover", event => {
+    event.stopPropagation();
+    if ( dragged?.app !== app ) return;
+    event.preventDefault();
+    const row = event.target.closest?.(".mam-config-row");
+    drawer.querySelectorAll(".drop-before, .drop-after").forEach(el => el.classList.remove("drop-before", "drop-after"));
+    if ( !row ) return;
+    const rect = row.getBoundingClientRect();
+    row.classList.add(event.clientY < rect.top + (rect.height / 2) ? "drop-before" : "drop-after");
+  });
+  drawer.addEventListener("drop", event => {
+    event.stopPropagation();
+    event.preventDefault();
+    if ( dragged?.app !== app ) return;
+    const from = dragged.index;
+    dragged = null;
+    const row = event.target.closest?.(".mam-config-row");
+    const seq = cfg().seq;
+    let to = seq.length;
+    if ( row ) {
+      const rect = row.getBoundingClientRect();
+      to = Number(row.dataset.index) + (event.clientY < rect.top + (rect.height / 2) ? 0 : 1);
+    }
+    clearMarks();
+    if ( !seq[from] ) return;
+    const [slot] = seq.splice(from, 1);
+    seq.splice(to > from ? to - 1 : to, 0, slot);
+    // Whether this still is the default order is decided when the sequence is next read.
+    cfg().custom = true;
+    refreshConfig(app);
+  });
+  return drawer;
+}
+
+/**
+ * Show or hide the drawer. The window grows by the drawer's width.
+ * @param {ApplicationV2} app
+ * @param {boolean} open
+ */
+function setOpen(app, open) {
+  const cfg = app.options.multiAttackConfig;
+  cfg.baseWidth ??= Number(app.position.width) || 400;
+  cfg.open = open;
+  // The window's height is measured when it is resized: the form must already have its final width then, or the
+  // window is taken for a much taller one and pushed up the screen.
+  if ( !open ) refreshConfig(app);
+  app.setPosition({ width: cfg.baseWidth + (open ? DRAWER_WIDTH : 0) });
+  if ( open ) refreshConfig(app);
+}
+
+/**
+ * Bring the drawer, the gear button and the dialog's buttons in line with the current setup.
+ * @param {ApplicationV2} app
+ */
+export function refreshConfig(app) {
+  const root = app.element;
+  const cfg = app.options.multiAttackConfig;
+  if ( !root || !cfg ) return;
+  const { sources } = app._sequence();
+  const drawer = ensureDrawer(app);
+
+  root.classList.toggle("mam-config-open", cfg.open);
+  drawer.hidden = !cfg.open;
+  // Beside the form, below the header: dnd5e's title and subtitle hang below the header bar.
+  const content = root.querySelector(":scope > .window-content");
+  root.style.setProperty("--mam-drawer", `${DRAWER_WIDTH}px`);
+  drawer.style.insetBlockStart = `${content?.offsetTop ?? 0}px`;
+  drawer.style.inlineSize = `${DRAWER_WIDTH}px`;
+  if ( content ) content.style.marginInlineEnd = cfg.open ? `${DRAWER_WIDTH}px` : "";
+
+  if ( cfg.open ) {
+    const byKey = new Map(sources.map(s => [s.key, s]));
+    drawer.querySelector(".mam-config-list").replaceChildren(
+      ...cfg.seq.map((slot, index) => buildRow(slot, index, byKey.get(slot.key)))
+    );
+    drawer.querySelector(".mam-config-reset").disabled = !(cfg.custom || hasModes(cfg));
+    // Saving roll modes with a template: only for those who may save templates.
+    const keep = drawer.querySelector(".mam-config-keep");
+    keep.hidden = !root.querySelector(".multi-attack-template [data-template-action]");
+    keep.setAttribute("aria-pressed", String(!!cfg.keepModes));
+  }
+
+  for ( const button of root.querySelectorAll("[data-mam-config]") ) {
+    button.classList.toggle("customised", cfg.custom || hasModes(cfg));
+    button.setAttribute("aria-pressed", String(cfg.open));
+  }
+
+  // Three buttons (advantage, normal, disadvantage) or a single Roll.
+  const single = hasModes(cfg);
+  if ( single !== cfg.single ) {
+    cfg.single = single;
+    app.render({ parts: ["buttons"] });
+  }
+}
+
+/**
+ * Wire the gear button and keep the drawer up to date. Call on every render of the dialog.
+ * @param {ApplicationV2} app
+ */
+export function wireConfig(app) {
+  const root = app.element;
+  if ( !root || !app.options.multiAttackConfig ) return;
+  if ( !root.dataset.mamConfigWired ) {
+    root.dataset.mamConfigWired = "true";
+    root.addEventListener("click", event => {
+      if ( !event.target.closest?.("[data-mam-config]") ) return;
+      event.preventDefault();
+      setOpen(app, !app.options.multiAttackConfig.open);
+    });
+    // Counts, targets, attack modes and additional attacks all change the rows. Capture: some parts stop their events.
+    let timer;
+    const refresh = event => {
+      if ( event.target.closest?.(".mam-config") ) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => refreshConfig(app), 20);
+    };
+    for ( const type of ["change", "input", "click", "drop"] ) root.addEventListener(type, refresh, true);
+  }
+  refreshConfig(app);
+}

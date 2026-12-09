@@ -6,8 +6,9 @@ import { spellCount, spellRule } from "./spell-rules.mjs";
 /**
  * Multi Attack templates: a saved turn ("Shortsword x2 + Scimitar off-hand", "Bite + Claw x2", "Eldritch Blast + Hex").
  * Saved on the actor (the base actor for unlinked tokens, so every token of a monster shares them).
- * Only what repeats is saved: main item & count, additional attacks, attached features. Targets, advantage, the
- * situational bonus and spell slots are chosen every time.
+ * Only what repeats is saved: main item & count, additional attacks, their order, attached features. Targets, the
+ * situational bonus and spell slots are chosen every time. Advantage / disadvantage per attack is saved only when
+ * the attack configuration's save button is on (`keepModes`).
  */
 
 /**
@@ -19,6 +20,10 @@ import { spellCount, spellRule } from "./spell-rules.mjs";
  * @property {number} count        Number of main attacks.
  * @property {{ id: string, activity: string, count: number, mode: string }[]} extras
  * @property {{ id: string, activity: string|null, uses: number, riderMode: string|null }[]} features
+ * @property {number[]} [order]      Order of the attacks when it is not the default one: per attack, 0 for the main
+ *                                   item or 1 + the position of an additional attack.
+ * @property {boolean} [keepModes]   Does the template save advantage / disadvantage per attack?
+ * @property {number[]} [modes]      With `keepModes`: per attack, in order, 1 advantage, -1 disadvantage, 0 normal.
  */
 
 const FLAG = "templates";
@@ -154,12 +159,15 @@ export async function createTemplateMacro(actor, template) {
 /* -------------------------------------------- */
 
 /**
- * The comparable part of a template or of the dialog's current setup.
+ * The comparable part of a template or of the dialog's current setup. Roll modes per attack only count when they are
+ * saved (`keepModes`) and some attack has one.
  * @param {Partial<MultiAttackTemplate>} config
  * @returns {string}
  */
 export function signature(config) {
+  const modes = config.keepModes ? (config.modes ?? []).map(m => Math.sign(Number(m) || 0)) : [];
   return JSON.stringify([
+    config.order ?? [], modes.some(m => m) ? modes : [],
     config.item, config.activity, Number(config.count) || 0,
     (config.extras ?? []).map(e => [e.id, e.activity, Number(e.count) || 0, e.mode || ""]),
     (config.features ?? []).map(f => [f.id, f.activity ?? null, Number(f.uses) || 0, f.riderMode ?? null])
@@ -288,9 +296,10 @@ function saveMode(state) {
   if ( !templateOwner(state.actor)?.isOwner ) return { mode: "hidden" };
   const current = signature(state.current());
   const templates = getTemplates(state.actor);
-  if ( templates.some(t => signature(t) === current) ) return { mode: "hidden" };
+  // A loaded template is compared with itself only: changing it into a copy of another one is still a change.
   const loaded = templates.find(t => t.id === state.loaded);
-  return loaded ? { mode: "update", name: loaded.name } : { mode: "new" };
+  if ( loaded ) return (signature(loaded) === current) ? { mode: "hidden" } : { mode: "update", name: loaded.name };
+  return templates.some(t => signature(t) === current) ? { mode: "hidden" } : { mode: "new" };
 }
 
 /**
@@ -399,6 +408,8 @@ export function wireTemplates(app, state) {
             if ( !name ) return;
             template = { id: foundry.utils.randomID(), name, ...current };
           }
+          // Roll modes per attack are saved when the attack configuration says so (its save button).
+          if ( !template.keepModes ) delete template.modes;
           if ( !(await saveTemplate(state.actor, template)) ) return;
           ui.notifications.info(loc("MULTIATTACK.Templates.Saved", { name: template.name }));
           state.loaded = template.id;

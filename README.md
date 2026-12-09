@@ -37,6 +37,11 @@ Foundry checks the same URL for updates.
   - Click a row number to mark it hit or miss. Right-click a row for advantage, critical, hit/miss, target and apply options.
   - The bolt toggles critical damage. The burst applies that row's damage to the selected tokens.
   - The tray at the bottom applies all hits (with multipliers, healing and half healing). Applied damage can be undone.
+- **Attack configuration:** the gear button next to Number of Attacks opens a panel with one row per attack.
+  Drag rows to set the order the attacks are rolled and listed in, and give single attacks advantage or
+  disadvantage. Once any attack has its own setting, the dialog shows a single **Roll** button.
+  Templates save the order. To save the per-attack advantage setup too, turn on the save button in the
+  panel's header (gold while on) before saving or updating the template.
 - **Template macros:** load a saved template in the dialog, open its **⋮** menu and choose **Create hotbar macro**.
   The macro opens Multi Attack with that template. For a monster, it attacks with the selected token.
   Dragging an item to the hotbar still creates the normal dnd5e macro.

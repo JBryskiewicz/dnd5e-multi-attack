@@ -11,6 +11,9 @@ import { describeFeature, refundDeltas, setCast, spendFeature, spendFeatures } f
  * @property {string} [mastery]
  * @property {number} [advantageMode]       CONFIG.Dice.D20Roll.ADV_MODE value forced on every attack. When omitted,
  *                                          the actor's advantage / disadvantage flags decide, as natively.
+ * @property {number[]} [advantageModes]    Roll mode per attack of the main item (overrides `advantageMode`).
+ * @property {(number|null)[]} [order]      Order of the rows on the card: per attack, null for the main item or the
+ *                                          index of an additional attack in `extras`.
  * @property {string} [situational]         Situational bonus added to every attack roll.
  * @property {string} [rollMode]            Chat visibility of the card (CONFIG.ChatMessage.modes key).
  * @property {boolean} [use=false]          Run the native activity usage first (consumption, upcasting...).
@@ -73,6 +76,7 @@ export function resolveUsage(activity, usage) {
  * @property {number} [scaling]   Spells: levels above the spell's level.
  * @property {boolean} [limited]  Other items: each attack spends a use or charge.
  * @property {number|null} [target]  Index of the target.
+ * @property {number[]} [advantageModes]  Roll mode per attack (overrides the main item's).
  */
 
 /**
@@ -125,7 +129,9 @@ export async function performMultiAttack(activity, config) {
   // Additional weapons / spells (dual wielding, War Magic...). Each one is a source; its rows point to it.
   const sources = [];
   const max = Math.max(assignments.length, Number(config.max) || Infinity);
-  for ( const extra of config.extras ?? [] ) {
+  // Position in `config.extras` -> index in `sources` (an additional attack that could not be rolled has none).
+  const sourceOf = new Map();
+  for ( const [position, extra] of (config.extras ?? []).entries() ) {
     if ( summary.cancelled ) break;
     if ( rows.length >= max ) break;
     const extraItem = await fromUuid(extra.uuid);
@@ -159,7 +165,7 @@ export async function performMultiAttack(activity, config) {
     const extraTarget = Number.isInteger(extra.target) ? extra.target : (targets.length ? 0 : null);
     const index = sources.length;
     const extraSummary = await rollRows(extraRoll, Array(room).fill(extraTarget), {
-      advantageMode: config.advantageMode, situational: config.situational,
+      advantageMode: config.advantageMode, advantageModes: extra.advantageModes, situational: config.situational,
       attackMode: extra.mode || undefined, targets, rolls, rows, source: index
     });
     // Its own damage application rules (Elemental Adept for fire spells...), not the main item's.
@@ -176,6 +182,7 @@ export async function performMultiAttack(activity, config) {
       if ( paid ) await refundDeltas(actor, paid.deltas);
       continue;
     }
+    sourceOf.set(position, index);
     sources.push({
       item: extraItem.uuid,
       activity: extraActivity.uuid,
@@ -195,6 +202,22 @@ export async function performMultiAttack(activity, config) {
     if ( extraSummary.cancelled ) break;
   }
   if ( !rows.length ) return null;
+
+  // The order chosen in the attack configuration. Rows refer to their rolls by index, so they can simply move.
+  if ( config.order?.length ) {
+    const queues = new Map();
+    for ( const row of rows ) {
+      if ( !queues.has(row.source) ) queues.set(row.source, []);
+      queues.get(row.source).push(row);
+    }
+    const ordered = [];
+    for ( const wanted of config.order ) {
+      const row = queues.get(wanted === null ? null : sourceOf.get(wanted))?.shift();
+      if ( row ) ordered.push(row);
+    }
+    const placed = new Set(ordered);
+    rows.splice(0, rows.length, ...ordered, ...rows.filter(row => !placed.has(row)));
+  }
 
   // Attached features: spend their uses now that the attacks were rolled.
   const features = await spendFeatures(actor, await normalizeFeatures(actor, config.features));
@@ -265,7 +288,9 @@ async function rollRows(rollActivity, assignments, config) {
   const { targets, rolls, rows, source } = config;
   const actor = rollActivity.item.actor;
   // Native roll config builder, plus the choices made in the attack roll dialog.
-  const { advantageMode, situational } = config;
+  const { advantageMode, advantageModes, situational } = config;
+  // Roll mode of the attack being rolled.
+  let mode = advantageMode;
   // Spells without attack rolls (Magic Missile) only roll damage: every hit is automatic.
   const damageOnly = rollActivity.type !== "attack";
   const nativeBuild = rollActivity._buildAttackConfig?.bind(rollActivity);
@@ -276,7 +301,7 @@ async function rollRows(rollActivity, assignments, config) {
       rollConfig.parts.unshift("@situational");
       rollConfig.data.situational = situational;
     }
-    if ( advantageMode !== undefined ) rollConfig.options.advantageMode = advantageMode;
+    if ( mode !== undefined ) rollConfig.options.advantageMode = mode;
   };
 
   // One Automated Animations animation per weapon: only its first attack (and its damage) may trigger one.
@@ -287,6 +312,7 @@ async function rollRows(rollActivity, assignments, config) {
     // Capture the ammunition document before the attack, it might be destroyed by consumption.
     let ammoItem = config.ammunition ? actor?.items.get(config.ammunition) : undefined;
 
+    mode = advantageModes?.[index] ?? advantageMode;
     let attack;
     if ( damageOnly ) attack = null;
     else if ( (index === 0) && config.firstRoll ) attack = config.firstRoll;

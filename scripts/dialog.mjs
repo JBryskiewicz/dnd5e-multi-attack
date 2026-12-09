@@ -4,6 +4,7 @@ import { featuresContext, wireFeatures } from "./features.mjs";
 import { attachExtra, extrasContext, wireExtras } from "./extras.mjs";
 import { templateExtras, templateFeatures, templateSelectContext, warnMissing, wireTemplates } from "./templates.mjs";
 import { spellCount, spellRule } from "./spell-rules.mjs";
+import { applyTemplate, hasModes, reconcile, wireConfig } from "./attack-config.mjs";
 
 /**
  * Activities Multi Attack can roll: attack activities, plus the damage activity of spells that hit several times
@@ -59,7 +60,8 @@ function distribute(count, n) {
  * @property {number} max                      Maximum number of attacks.
  * @property {TargetDescriptor5e[]} targets    Targets captured when the dialog opened.
  * @property {number[]} perTarget              Default split when there are 2+ targets.
- * @property {boolean} [showCount=true]        Render the part at all.
+ * @property {boolean} [showCount=true]        Ask the number here. When false (the usage dialog already asked), the
+ *                                             part only shows it.
  */
 
 /**
@@ -157,7 +159,7 @@ function dialogClasses() {
   class MultiAttackRollDialog extends AttackRollConfigurationDialog {
     static DEFAULT_OPTIONS = {
       classes: ["multi-attack-dialog"], multiAttack: null, multiAttackExtras: null, multiAttackFeatures: null,
-      multiAttackTemplates: null, onMultiAttack: null
+      multiAttackTemplates: null, multiAttackConfig: null, onMultiAttack: null
     };
 
     static PARTS = (() => {
@@ -174,7 +176,6 @@ function dialogClasses() {
     /** @inheritDoc */
     _configureRenderParts(options) {
       const parts = super._configureRenderParts(options);
-      if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
       if ( !this.options.multiAttackFeatures ) delete parts.multiAttackFeatures;
       if ( !this.options.multiAttackExtras ) delete parts.multiAttackExtras;
       if ( !this.options.multiAttackTemplates ) delete parts.multiAttackTemplate;
@@ -184,11 +185,82 @@ function dialogClasses() {
     /** @inheritDoc */
     async _preparePartContext(partId, context, options) {
       context = await super._preparePartContext(partId, context, options);
-      if ( partId === "multiAttack" ) context.ma = countContext(this.options.multiAttack);
+      if ( partId === "multiAttack" ) {
+        const state = this.options.multiAttack;
+        const config = !!this.options.multiAttackConfig;
+        if ( state.showCount === false ) context.ma = {
+          readonly: true, config, max: state.max, targets: [],
+          total: (state.targets.length > 1) ? state.perTarget.reduce((t, n) => t + n, 0) : state.count
+        };
+        else context.ma = { ...countContext(state), config };
+      }
       if ( partId === "multiAttackFeatures" ) context.mf = featuresContext(this.options.multiAttackFeatures);
       if ( partId === "multiAttackExtras" ) context.mx = extrasContext(this.options.multiAttackExtras);
       if ( partId === "multiAttackTemplate" ) context.mt = templateSelectContext(this.options.multiAttackTemplates);
       return context;
+    }
+
+    /** @inheritDoc */
+    async _prepareButtonsContext(context, options) {
+      context = await super._prepareButtonsContext(context, options);
+      const cfg = this.options.multiAttackConfig;
+      if ( !cfg ) return context;
+      // An attack with its own roll mode: what the attack configuration shows is what gets rolled.
+      cfg.single = hasModes(this._sequence().cfg);
+      if ( cfg.single ) context.buttons = {
+        normal: { default: true, label: loc("MULTIATTACK.Config.Roll"), icon: '<i class="fa-solid fa-dice-d20"></i>' }
+      };
+      return context;
+    }
+
+    /**
+     * The number of attacks chosen so far.
+     * @returns {{count?: number, perTarget?: number[]}}
+     */
+    _chosenCount() {
+      const state = this.options.multiAttack;
+      const get = name => this.form?.elements.namedItem(name)?.value;
+      return (state.showCount !== false) ? readCount(get, state)
+        : ((state.targets.length > 1) ? { perTarget: state.perTarget } : { count: state.count });
+    }
+
+    /**
+     * What attacks: the main item (one source per target when there are several), then the additional attacks.
+     * @returns {(import("./attack-config.mjs").AttackSource&{entry?: object})[]}
+     */
+    _attackSources() {
+      const state = this.options.multiAttack;
+      const item = this.options.multiAttackTemplates?.item ?? this.options.multiAttackExtras?.item;
+      const targets = state.targets;
+      const chosen = this._chosenCount();
+      const mode = this.form?.elements.namedItem("attackMode")?.selectedOptions?.[0]?.textContent.trim();
+      const detail = (...parts) => parts.filter(Boolean).join(" · ");
+      const main = { index: 0, name: item?.name ?? "", img: item?.img };
+      const sources = chosen.perTarget
+        ? targets.map((t, i) => ({ ...main, key: `main:${i}`, count: chosen.perTarget[i] ?? 0, detail: detail(mode, t.name) }))
+        : [{ ...main, key: "main", count: chosen.count ?? 1, detail: detail(mode, targets[0]?.name) }];
+      (this.options.multiAttackExtras?.list ?? []).forEach((e, i) => sources.push({
+        key: `x:${e.uuid}:${e.activity}`, index: i + 1, count: e.count, name: e.name, img: e.img, entry: e,
+        detail: detail(e.modes?.find(m => m.value === e.mode)?.label, targets[targets.length > 1 ? (e.target ?? 0) : 0]?.name)
+      }));
+      return sources;
+    }
+
+    /**
+     * The attacks in the order they are rolled, with their roll modes, in line with the current numbers.
+     * @returns {{ cfg: import("./attack-config.mjs").AttackConfigState, sources: object[] }}
+     */
+    _sequence() {
+      const cfg = this.options.multiAttackConfig;
+      const sources = this._attackSources();
+      const template = cfg.loading ? null : cfg.pending;
+      if ( template ) {
+        cfg.pending = null;
+        const position = e => (template.extras ?? []).findIndex(x => (x.id === e.id) && (x.activity === e.activity));
+        applyTemplate(cfg, template, sources.map(s => ({ ...s, tpl: s.entry ? (position(s.entry) + 1 || -1) : 0 })));
+      }
+      else reconcile(cfg, sources);
+      return { cfg, sources };
     }
 
     /**
@@ -196,13 +268,18 @@ function dialogClasses() {
      * @returns {Partial<import("./templates.mjs").MultiAttackTemplate>}
      */
     _currentSetup() {
-      const state = this.options.multiAttack;
       const templates = this.options.multiAttackTemplates;
-      const get = name => this.form?.elements.namedItem(name)?.value;
-      const chosen = (state.showCount !== false) ? readCount(get, state)
-        : ((state.targets.length > 1) ? { perTarget: state.perTarget } : { count: state.count });
+      const chosen = this._chosenCount();
       const count = chosen.count ?? (chosen.perTarget ?? []).reduce((t, n) => t + n, 0);
+      // Order as source indices (0: the main item, 1+: additional attacks); empty when it is the default one.
+      const { cfg, sources } = this._sequence();
+      const indexOf = new Map(sources.map(s => [s.key, s.index]));
+      const order = cfg.seq.map(slot => indexOf.get(slot.key));
+      const natural = sources.flatMap(s => Array(Math.max(0, s.count)).fill(s.index));
       return {
+        order: order.some((v, i) => v !== natural[i]) ? order : [],
+        modes: cfg.seq.map(slot => slot.adv),
+        keepModes: !!cfg.keepModes,
         item: templates.item.id,
         activity: templates.activity.id,
         count,
@@ -243,12 +320,16 @@ function dialogClasses() {
       this.options.multiAttackExtras?.list.splice(0, Infinity, ...templateExtras(actor, template, getAttackActivities));
       this.options.multiAttackFeatures?.list.splice(0, Infinity, ...templateFeatures(actor, template));
       templates.loaded = template.id;
+      // Its order and roll modes are applied once the form shows its numbers.
+      const cfg = this.options.multiAttackConfig;
+      if ( cfg ) Object.assign(cfg, { seq: [], custom: false, pending: template, loading: true });
       this.render({ parts: ["multiAttack", "multiAttackExtras", "multiAttackFeatures", "multiAttackTemplate"] });
     }
 
     /** @inheritDoc */
     _onRender(context, options) {
       super._onRender(context, options);
+      if ( this.options.multiAttackConfig ) this.options.multiAttackConfig.loading = false;
       wireCount(this.element);
       const extras = this.options.multiAttackExtras;
       const features = this.options.multiAttackFeatures;
@@ -276,6 +357,20 @@ function dialogClasses() {
         templates.load = template => this._loadTemplate(template);
         wireTemplates(this, templates);
       }
+      wireConfig(this);
+    }
+
+    /** @inheritDoc */
+    _finalizeConfig(config, action) {
+      super._finalizeConfig(config, action);
+      const cfg = this.options.multiAttackConfig;
+      if ( !cfg || !hasModes(this._sequence().cfg) ) return;
+      // This dialog's roll is the main item's first attack.
+      const first = cfg.seq.find(slot => slot.key.startsWith("main"));
+      for ( const roll of config.rolls ?? [] ) {
+        roll.options ??= {};
+        roll.options.advantageMode = first?.adv ?? 0;
+      }
     }
 
     /** @inheritDoc */
@@ -290,7 +385,8 @@ function dialogClasses() {
         rollMode: this.message.rollMode,
         // The application clones its options: the attached features live in this copy.
         features: this.options.multiAttackFeatures?.list ?? [],
-        extras: this.options.multiAttackExtras?.list ?? []
+        extras: this.options.multiAttackExtras?.list ?? [],
+        sequence: this.options.multiAttackConfig ? this._sequence().cfg.seq.map(slot => ({ ...slot })) : null
       });
       return rolls;
     }
@@ -484,6 +580,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
         chooseActivity: extra => dialogClasses().AttackChoiceDialog.create(extra)
       },
       multiAttackTemplates: { actor: item.actor, item, activity, loaded: template?.id ?? null },
+      multiAttackConfig: { seq: [], custom: false, open: false, single: false, keepModes: false, pending: template },
       onMultiAttack: result => rolled = result,
       window: { title: loc("MULTIATTACK.Dialog.Title") }
     }
@@ -491,19 +588,38 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const firstRoll = firstRolls?.[0];
   if ( !firstRoll || !rolled ) return null;
 
-  const assignments = buildAssignments(state, { ...(chosen ?? {}), ...rolled });
+  // The attack configuration: the order of the attacks and, when some attack has its own, their roll modes.
+  const plan = (rolled.sequence ?? []).slice(0, max);
+  const perAttack = plan.some(slot => slot.adv);
+  const isMain = slot => slot.key.startsWith("main");
+  const modesOf = slots => (perAttack ? slots.map(slot => slot.adv) : undefined);
+
+  const assignments = plan.length
+    ? plan.filter(isMain).map(slot => (slot.key === "main" ? (targets.length ? 0 : null) : Number(slot.key.slice(5))))
+    : buildAssignments(state, { ...(chosen ?? {}), ...rolled });
   if ( !assignments.length ) return null;
   const first = assignments[0];
   firstRoll.options.target = Number.isInteger(first) ? (targets[first]?.ac ?? undefined) : undefined;
 
-  const extras = (rolled.extras ?? []).map(e => ({
-    uuid: e.uuid, activity: e.activity, count: e.count, mode: e.mode, slot: e.slot, scaling: e.scaling,
-    limited: e.limited, target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null
-  }));
+  const extras = [];
+  const extraIndex = new Map();
+  for ( const e of rolled.extras ?? [] ) {
+    const key = `x:${e.uuid}:${e.activity}`;
+    const slots = plan.filter(slot => slot.key === key);
+    if ( plan.length && !slots.length ) continue;
+    extraIndex.set(key, extras.length);
+    extras.push({
+      uuid: e.uuid, activity: e.activity, count: plan.length ? slots.length : e.count, mode: e.mode, slot: e.slot,
+      scaling: e.scaling, limited: e.limited, advantageModes: modesOf(slots),
+      target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null
+    });
+  }
+  const order = plan.map(slot => (isMain(slot) ? null : extraIndex.get(slot.key)));
 
   const { ability, ammunition, attackMode, mastery, advantageMode } = firstRoll.options;
   return performMultiAttack(rollActivity, {
-    assignments, targets, origin, scaling, firstRoll, extras, max,
+    assignments, targets, origin, scaling, firstRoll, extras, max, order,
+    advantageModes: modesOf(plan.filter(isMain)),
     ability, ammunition, attackMode, mastery, advantageMode,
     situational: rolled.situational,
     rollMode: rolled.rollMode,
