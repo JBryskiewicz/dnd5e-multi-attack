@@ -77,6 +77,7 @@ export function resolveUsage(activity, usage) {
  * @property {boolean} [limited]  Other items: each attack spends a use or charge.
  * @property {number|null} [target]  Index of the target.
  * @property {number[]} [advantageModes]  Roll mode per attack (overrides the main item's).
+ * @property {(number|null)[]} [rowTargets]  Target per attack, where it is not `target`.
  */
 
 /**
@@ -164,7 +165,11 @@ export async function performMultiAttack(activity, config) {
       : extraActivity;
     const extraTarget = Number.isInteger(extra.target) ? extra.target : (targets.length ? 0 : null);
     const index = sources.length;
-    const extraSummary = await rollRows(extraRoll, Array(room).fill(extraTarget), {
+    const extraTargets = Array.from({ length: room }, (_, i) => {
+      const own = extra.rowTargets?.[i];
+      return (Number.isInteger(own) && targets[own]) ? own : extraTarget;
+    });
+    const extraSummary = await rollRows(extraRoll, extraTargets, {
       advantageMode: config.advantageMode, advantageModes: extra.advantageModes, situational: config.situational,
       attackMode: extra.mode || undefined, targets, rolls, rows, source: index
     });

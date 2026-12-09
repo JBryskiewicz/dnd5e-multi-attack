@@ -236,12 +236,15 @@ function dialogClasses() {
       const mode = this.form?.elements.namedItem("attackMode")?.selectedOptions?.[0]?.textContent.trim();
       const detail = (...parts) => parts.filter(Boolean).join(" · ");
       const main = { index: 0, name: item?.name ?? "", img: item?.img };
+      // Several targets: the drawer has a target select per attack, so the name is left out of the detail.
+      const several = targets.length > 1;
       const sources = chosen.perTarget
-        ? targets.map((t, i) => ({ ...main, key: `main:${i}`, count: chosen.perTarget[i] ?? 0, detail: detail(mode, t.name) }))
+        ? targets.map((t, i) => ({ ...main, key: `main:${i}`, count: chosen.perTarget[i] ?? 0, target: i, detail: detail(mode) }))
         : [{ ...main, key: "main", count: chosen.count ?? 1, detail: detail(mode, targets[0]?.name) }];
       (this.options.multiAttackExtras?.list ?? []).forEach((e, i) => sources.push({
         key: `x:${e.uuid}:${e.activity}`, index: i + 1, count: e.count, name: e.name, img: e.img, entry: e,
-        detail: detail(e.modes?.find(m => m.value === e.mode)?.label, targets[targets.length > 1 ? (e.target ?? 0) : 0]?.name)
+        target: several ? (e.target ?? 0) : undefined,
+        detail: detail(e.modes?.find(m => m.value === e.mode)?.label, several ? null : targets[0]?.name)
       }));
       return sources;
     }
@@ -260,7 +263,58 @@ function dialogClasses() {
         applyTemplate(cfg, template, sources.map(s => ({ ...s, tpl: s.entry ? (position(s.entry) + 1 || -1) : 0 })));
       }
       else reconcile(cfg, sources);
+      // A target chosen for one attack of an additional weapon lasts until that weapon's own target is changed.
+      for ( const slot of cfg.seq ) {
+        if ( slot.target === undefined ) continue;
+        const entry = sources.find(s => s.key === slot.key)?.entry;
+        if ( entry && ((entry.target ?? 0) === slot.targetBase) ) continue;
+        delete slot.target;
+        delete slot.targetBase;
+      }
       return { cfg, sources };
+    }
+
+    /**
+     * Choose the target of one attack (several targets). The main item's attacks move between the "Attacks per
+     * Target" numbers; an additional weapon's attack gets its own target.
+     * @param {number} index   Position in the sequence.
+     * @param {number} target  Index of the target.
+     */
+    _setSlotTarget(index, target) {
+      const { cfg, sources } = this._sequence();
+      const slot = cfg.seq[index];
+      if ( !slot || !Number.isInteger(target) ) return;
+      if ( slot.key.startsWith("main:") ) {
+        const from = Number(slot.key.slice(5));
+        if ( from === target ) return;
+        const state = this.options.multiAttack;
+        if ( state.showCount === false ) {
+          state.perTarget[from]--;
+          state.perTarget[target]++;
+        }
+        else for ( const [i, delta] of [[from, -1], [target, 1]] ) {
+          const input = this.form?.elements.namedItem(`multiAttack.target${i}`);
+          if ( input ) input.value = Math.max(0, (Number(input.value) || 0) + delta);
+        }
+        slot.key = `main:${target}`;
+      } else if ( slot.key.startsWith("x:") ) {
+        const entry = sources.find(s => s.key === slot.key)?.entry;
+        slot.target = target;
+        slot.targetBase = entry?.target ?? 0;
+        // All its attacks on the same target: that simply is the weapon's target (its own select shows it).
+        const slots = cfg.seq.filter(s => s.key === slot.key);
+        if ( entry && slots.every(s => (s.target ?? entry.target ?? 0) === target) ) {
+          entry.target = target;
+          for ( const s of slots ) {
+            delete s.target;
+            delete s.targetBase;
+          }
+          this.render({ parts: ["multiAttackExtras"] });
+        }
+      }
+      else return;
+      // Keep every attack where it is; whether this still is the default order is decided on the next read.
+      cfg.custom = true;
     }
 
     /**
@@ -611,7 +665,8 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     extras.push({
       uuid: e.uuid, activity: e.activity, count: plan.length ? slots.length : e.count, mode: e.mode, slot: e.slot,
       scaling: e.scaling, limited: e.limited, advantageModes: modesOf(slots),
-      target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null
+      target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null,
+      rowTargets: slots.map(slot => slot.target ?? null)
     });
   }
   const order = plan.map(slot => (isMain(slot) ? null : extraIndex.get(slot.key)));

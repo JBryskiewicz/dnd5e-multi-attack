@@ -8,6 +8,8 @@ import { loc } from "./constants.mjs";
  * @typedef AttackSlot
  * @property {string} key   Where the attack comes from: "main", "main:<target index>" or "x:<item uuid>:<activity id>".
  * @property {number} adv   1 advantage, -1 disadvantage, 0 normal.
+ * @property {number} [target]      Additional attacks: this attack's own target, when it is not the entry's.
+ * @property {number} [targetBase]  The entry's target when that was chosen (changing the entry drops the choice).
  *
  * @typedef AttackSource
  * @property {string} key
@@ -16,6 +18,7 @@ import { loc } from "./constants.mjs";
  * @property {string} name
  * @property {string} img
  * @property {string} detail  Attack mode and target, when known.
+ * @property {number} [target]  Index of its target (several targets).
  *
  * @typedef AttackConfigState
  * @property {AttackSlot[]} seq
@@ -52,12 +55,12 @@ function naturalKeys(sources) {
 export function reconcile(cfg, sources) {
   const natural = naturalKeys(sources);
   if ( !cfg.custom ) {
-    const modes = {};
-    for ( const slot of cfg.seq ) (modes[slot.key] ??= []).push(slot.adv);
+    const previous = {};
+    for ( const slot of cfg.seq ) (previous[slot.key] ??= []).push(slot);
     const seen = {};
     cfg.seq = natural.map(key => {
       const n = seen[key] = (seen[key] ?? -1) + 1;
-      return { key, adv: modes[key]?.[n] ?? 0 };
+      return previous[key]?.[n] ?? { key, adv: 0 };
     });
     return;
   }
@@ -84,6 +87,15 @@ export function reconcile(cfg, sources) {
  */
 export function hasModes(cfg) {
   return cfg.seq.some(slot => slot.adv);
+}
+
+/**
+ * Was anything changed in the attack configuration (order, a roll mode, a target of an additional attack)?
+ * @param {AttackConfigState} cfg
+ * @returns {boolean}
+ */
+function isCustomised(cfg) {
+  return cfg.custom || cfg.seq.some(slot => slot.adv || (slot.target !== undefined));
 }
 
 /**
@@ -125,9 +137,10 @@ let dragged = null;
  * @param {AttackSlot} slot
  * @param {number} index
  * @param {AttackSource|undefined} source
+ * @param {TargetDescriptor5e[]} targets  Targets to choose from (several targets only).
  * @returns {HTMLLIElement}
  */
-function buildRow(slot, index, source) {
+function buildRow(slot, index, source, targets) {
   const li = document.createElement("li");
   li.className = "mam-config-row";
   li.draggable = true;
@@ -157,6 +170,15 @@ function buildRow(slot, index, source) {
     const detail = document.createElement("small");
     detail.textContent = source.detail;
     name.append(detail);
+  }
+  // Several targets: who this attack is made against.
+  if ( targets.length > 1 ) {
+    const select = document.createElement("select");
+    select.dataset.configTarget = "";
+    select.setAttribute("aria-label", loc("MULTIATTACK.Context.TargetMenu"));
+    const current = slot.target ?? source?.target ?? 0;
+    targets.forEach((target, i) => select.add(new Option(target.name, String(i), false, i === current)));
+    name.append(select);
   }
 
   const toggle = (adv, icon, label) => {
@@ -224,9 +246,18 @@ function ensureDrawer(app) {
     if ( event.target.closest('[data-config-action="reset"]') ) {
       event.preventDefault();
       cfg().custom = false;
-      for ( const slot of cfg().seq ) slot.adv = 0;
+      for ( const slot of cfg().seq ) {
+        slot.adv = 0;
+        delete slot.target;
+      }
       refreshConfig(app);
     }
+  });
+  drawer.addEventListener("change", event => {
+    const select = event.target.closest("select[data-config-target]");
+    if ( !select ) return;
+    app._setSlotTarget(Number(select.closest("[data-index]").dataset.index), Number(select.value));
+    refreshConfig(app);
   });
 
   // Reordering by drag & drop. Nothing here is an item drop: keep it away from the dialog's own drop handling.
@@ -318,9 +349,9 @@ export function refreshConfig(app) {
   if ( cfg.open ) {
     const byKey = new Map(sources.map(s => [s.key, s]));
     drawer.querySelector(".mam-config-list").replaceChildren(
-      ...cfg.seq.map((slot, index) => buildRow(slot, index, byKey.get(slot.key)))
+      ...cfg.seq.map((slot, index) => buildRow(slot, index, byKey.get(slot.key), app.options.multiAttack?.targets ?? []))
     );
-    drawer.querySelector(".mam-config-reset").disabled = !(cfg.custom || hasModes(cfg));
+    drawer.querySelector(".mam-config-reset").disabled = !isCustomised(cfg);
     // Saving roll modes with a template: only for those who may save templates.
     const keep = drawer.querySelector(".mam-config-keep");
     keep.hidden = !root.querySelector(".multi-attack-template [data-template-action]");
@@ -328,7 +359,7 @@ export function refreshConfig(app) {
   }
 
   for ( const button of root.querySelectorAll("[data-mam-config]") ) {
-    button.classList.toggle("customised", cfg.custom || hasModes(cfg));
+    button.classList.toggle("customised", isCustomised(cfg));
     button.setAttribute("aria-pressed", String(cfg.open));
   }
 
