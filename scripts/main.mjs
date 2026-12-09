@@ -7,6 +7,7 @@ import { performMultiAttack } from "./roller.mjs";
 import { registerShortcut } from "./shortcut.mjs";
 import { enableSubmenus } from "./context-menu.mjs";
 import { findTemplate, templateLabel, templateOwner, templatesForItem } from "./templates.mjs";
+import { registerCleanup } from "./cleanup.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -18,6 +19,8 @@ Hooks.once("init", () => {
   registerSettings();
   // Hold M (rebindable) + click an item: Multi Attack.
   registerShortcut();
+  // Templates of deleted items, macros of deleted templates.
+  registerCleanup();
 
   // Chat message sub-type & its rendering.
   CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();
