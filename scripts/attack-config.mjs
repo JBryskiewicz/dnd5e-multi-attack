@@ -17,7 +17,8 @@ import { loc } from "./constants.mjs";
  * @property {number} count   Attacks it currently makes.
  * @property {string} name
  * @property {string} img
- * @property {string} detail  Attack mode and target, when known.
+ * @property {string} [mode]        Label of its attack mode.
+ * @property {string} [targetName]  Name of the target, when there is exactly one.
  * @property {number} [target]  Index of its target (several targets).
  *
  * @typedef AttackConfigState
@@ -30,7 +31,7 @@ import { loc } from "./constants.mjs";
  * @property {boolean} [loading]  A template is being loaded: the form is not up to date yet.
  */
 
-const DRAWER_WIDTH = 290;
+const DRAWER_WIDTH = 320;
 
 /* -------------------------------------------- */
 /*  Sequence                                    */
@@ -163,22 +164,34 @@ function buildRow(slot, index, source, targets) {
 
   const name = document.createElement("span");
   name.className = "mam-config-name";
-  const title = document.createElement("span");
-  title.textContent = source?.name ?? "";
-  name.append(title);
-  if ( source?.detail ) {
-    const detail = document.createElement("small");
-    detail.textContent = source.detail;
-    name.append(detail);
+  name.textContent = source?.name ?? "";
+
+  // Second line: the attack mode on the left, the target on the right (a select when there are several).
+  const meta = document.createElement("div");
+  meta.className = "mam-config-meta";
+  if ( source?.mode ) {
+    const mode = document.createElement("span");
+    mode.className = "mam-config-attack-mode";
+    mode.textContent = source.mode;
+    meta.append(mode);
   }
-  // Several targets: who this attack is made against.
-  if ( targets.length > 1 ) {
-    const select = document.createElement("select");
-    select.dataset.configTarget = "";
-    select.setAttribute("aria-label", loc("MULTIATTACK.Context.TargetMenu"));
-    const current = slot.target ?? source?.target ?? 0;
-    targets.forEach((target, i) => select.add(new Option(target.name, String(i), false, i === current)));
-    name.append(select);
+  if ( (targets.length > 1) || source?.targetName ) {
+    const target = document.createElement(targets.length > 1 ? "label" : "span");
+    target.className = "mam-config-target";
+    target.innerHTML = '<i class="fa-solid fa-crosshairs" inert></i>';
+    if ( targets.length > 1 ) {
+      const select = document.createElement("select");
+      select.dataset.configTarget = "";
+      select.setAttribute("aria-label", loc("MULTIATTACK.Context.TargetMenu"));
+      const current = slot.target ?? source?.target ?? 0;
+      targets.forEach((t, i) => select.add(new Option(t.name, String(i), false, i === current)));
+      target.append(select);
+    } else {
+      const label = document.createElement("span");
+      label.textContent = source.targetName;
+      target.append(label);
+    }
+    meta.append(target);
   }
 
   const toggle = (adv, icon, label) => {
@@ -196,6 +209,8 @@ function buildRow(slot, index, source, targets) {
   li.append(grip, n, img, name,
     toggle(1, "fa-angles-up", "MULTIATTACK.Context.Advantage"),
     toggle(-1, "fa-angles-down", "MULTIATTACK.Context.Disadvantage"));
+  if ( meta.childElementCount ) li.append(meta);
+  else li.classList.add("mam-config-plain");
   return li;
 }
 

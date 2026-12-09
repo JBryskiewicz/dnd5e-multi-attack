@@ -234,17 +234,17 @@ function dialogClasses() {
       const targets = state.targets;
       const chosen = this._chosenCount();
       const mode = this.form?.elements.namedItem("attackMode")?.selectedOptions?.[0]?.textContent.trim();
-      const detail = (...parts) => parts.filter(Boolean).join(" · ");
-      const main = { index: 0, name: item?.name ?? "", img: item?.img };
-      // Several targets: the drawer has a target select per attack, so the name is left out of the detail.
+      const main = { index: 0, name: item?.name ?? "", img: item?.img, mode };
+      // Several targets: the drawer has a target select per attack. One target: its name is shown.
       const several = targets.length > 1;
+      const targetName = several ? undefined : targets[0]?.name;
       const sources = chosen.perTarget
-        ? targets.map((t, i) => ({ ...main, key: `main:${i}`, count: chosen.perTarget[i] ?? 0, target: i, detail: detail(mode) }))
-        : [{ ...main, key: "main", count: chosen.count ?? 1, detail: detail(mode, targets[0]?.name) }];
+        ? targets.map((t, i) => ({ ...main, key: `main:${i}`, count: chosen.perTarget[i] ?? 0, target: i }))
+        : [{ ...main, key: "main", count: chosen.count ?? 1, targetName }];
       (this.options.multiAttackExtras?.list ?? []).forEach((e, i) => sources.push({
         key: `x:${e.uuid}:${e.activity}`, index: i + 1, count: e.count, name: e.name, img: e.img, entry: e,
-        target: several ? (e.target ?? 0) : undefined,
-        detail: detail(e.modes?.find(m => m.value === e.mode)?.label, several ? null : targets[0]?.name)
+        target: several ? (e.target ?? 0) : undefined, targetName,
+        mode: e.modes?.find(m => m.value === e.mode)?.label
       }));
       return sources;
     }
