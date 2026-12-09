@@ -92,6 +92,64 @@ export async function deleteTemplate(actor, id) {
 }
 
 /* -------------------------------------------- */
+/*  Hotbar macros                               */
+/* -------------------------------------------- */
+
+/**
+ * Find a template of an actor by id or by name.
+ * @param {Actor5e} actor
+ * @param {string} ref
+ * @returns {MultiAttackTemplate|undefined}
+ */
+export function findTemplate(actor, ref) {
+  const templates = getTemplates(actor);
+  return templates.find(t => t.id === ref) ?? templates.find(t => t.name === ref);
+}
+
+/**
+ * May the user create script macros?
+ * @returns {boolean}
+ */
+export function canCreateMacro() {
+  return game.user.can("MACRO_SCRIPT");
+}
+
+/**
+ * Create a hotbar macro that opens Multi Attack with a template (or reuse the one the user already has) and put it in
+ * the first free hotbar slot. The macro refers to the template by id, so renaming or updating the template keeps it
+ * working.
+ * @param {Actor5e} actor
+ * @param {MultiAttackTemplate} template
+ * @returns {Promise<Macro|null>}
+ */
+export async function createTemplateMacro(actor, template) {
+  const owner = templateOwner(actor);
+  if ( !owner || !template ) return null;
+  const command = `game.modules.get("${MODULE_ID}")?.api.openTemplate("${owner.uuid}", "${template.id}");`;
+  let macro = game.macros.find(m => (m.command === command) && m.isAuthor);
+  if ( macro && Object.values(game.user.hotbar).includes(macro.id) ) {
+    ui.notifications.info(loc("MULTIATTACK.Templates.MacroExists", { name: macro.name }));
+    return macro;
+  }
+  macro ??= await Macro.implementation.create({
+    name: template.name,
+    type: "script",
+    img: owner.items.get(template.item)?.img ?? "icons/svg/sword.svg",
+    command,
+    flags: { [MODULE_ID]: { template: template.id, actor: owner.uuid } }
+  });
+  if ( !macro ) return null;
+  try {
+    await game.user.assignHotbarMacro(macro);
+    ui.notifications.info(loc("MULTIATTACK.Templates.MacroCreated", { name: macro.name }));
+  } catch(err) {
+    // No free hotbar slot: the macro still exists in the Macro Directory.
+    ui.notifications.warn(loc("MULTIATTACK.Templates.MacroNoSlot", { name: macro.name }));
+  }
+  return macro;
+}
+
+/* -------------------------------------------- */
 /*  Comparing & loading                         */
 /* -------------------------------------------- */
 
@@ -268,6 +326,8 @@ function menuEntries(state, run) {
       visible: changed, onClick: () => run("saveNew") },
     { label: "MULTIATTACK.Templates.RenameShort", icon: '<i class="fa-solid fa-pen fa-fw"></i>',
       onClick: () => run("rename") },
+    { label: "MULTIATTACK.Templates.Macro", icon: '<i class="fa-solid fa-code fa-fw"></i>',
+      visible: canCreateMacro, onClick: () => run("macro") },
     { label: "MULTIATTACK.Templates.DeleteShort", icon: '<i class="fa-solid fa-trash fa-fw"></i>',
       onClick: () => run("delete") }
   ].map(e => ({ ...e, group: "template" }));
@@ -350,6 +410,10 @@ export function wireTemplates(app, state) {
           if ( !name ) return;
           await saveTemplate(state.actor, { ...loaded, name });
           break;
+        }
+        case "macro": {
+          if ( loaded ) await createTemplateMacro(state.actor, loaded);
+          return;
         }
         case "delete": {
           if ( !loaded ) return;

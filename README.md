@@ -37,7 +37,9 @@ Foundry checks the same URL for updates.
   - Click a row number to mark it hit or miss. Right-click a row for advantage, critical, hit/miss, target and apply options.
   - The bolt toggles critical damage. The burst applies that row's damage to the selected tokens.
   - The tray at the bottom applies all hits (with multipliers, healing and half healing). Applied damage can be undone.
-- **Macro:** `game.modules.get("dnd5e-multi-attack").api.open(item)`.
+- **Template macros:** load a saved template in the dialog, open its **⋮** menu and choose **Create hotbar macro**.
+  The macro opens Multi Attack with that template. For a monster, it attacks with the selected token.
+  Dragging an item to the hotbar still creates the normal dnd5e macro.
 
 ## Settings
 

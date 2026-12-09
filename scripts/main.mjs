@@ -6,7 +6,7 @@ import { SPELL_RULES } from "./spell-rules.mjs";
 import { performMultiAttack } from "./roller.mjs";
 import { registerShortcut } from "./shortcut.mjs";
 import { enableSubmenus } from "./context-menu.mjs";
-import { templateLabel, templatesForItem } from "./templates.mjs";
+import { findTemplate, templateLabel, templateOwner, templatesForItem } from "./templates.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -32,6 +32,8 @@ Hooks.once("init", () => {
   game.modules.get(MODULE_ID).api = {
     /** Open the dialog for an item or attack activity. */
     open: openMultiAttack,
+    /** Open the dialog with a saved template: api.openTemplate(actor or its uuid, template id or name). */
+    openTemplate,
     /** Roll without dialog: api.roll(activity, { assignments: [0, 0, null], advantageMode: 1 }). */
     roll: performMultiAttack,
     canMultiAttack,
@@ -40,6 +42,40 @@ Hooks.once("init", () => {
     spellRules: SPELL_RULES
   };
 });
+
+/* -------------------------------------------- */
+
+/**
+ * Open Multi Attack with a saved template (what a template's hotbar macro calls).
+ * Templates of an unlinked token are saved on its base actor: when one of that actor's tokens is selected, the attack
+ * is made by that token.
+ * @param {Actor5e|string} actorRef     The actor, or its UUID.
+ * @param {string} templateRef          Template id or name.
+ * @returns {Promise<ChatMessage5e|null|void>}
+ */
+async function openTemplate(actorRef, templateRef) {
+  let actor = (typeof actorRef === "string") ? await fromUuid(actorRef) : actorRef;
+  if ( actor instanceof TokenDocument ) actor = actor.actor;
+  if ( !(actor instanceof Actor) ) {
+    ui.notifications.warn("MULTIATTACK.Templates.MacroNoActor", { localize: true });
+    return;
+  }
+  if ( typeof actorRef === "string" ) {
+    const owner = templateOwner(actor);
+    actor = canvas.tokens?.controlled.map(t => t.actor).find(a => a && (templateOwner(a) === owner)) ?? actor;
+  }
+  const template = findTemplate(actor, templateRef);
+  if ( !template ) {
+    ui.notifications.warn("MULTIATTACK.Templates.MacroNoTemplate", { localize: true });
+    return;
+  }
+  const main = actor.items.get(template.item);
+  if ( !main ) {
+    ui.notifications.warn(loc("MULTIATTACK.Templates.MissingItem", { name: template.name }));
+    return;
+  }
+  return openMultiAttack(main, { config: { activity: template.activity, template } });
+}
 
 /* -------------------------------------------- */
 

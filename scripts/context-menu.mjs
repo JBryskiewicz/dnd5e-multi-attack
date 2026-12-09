@@ -95,6 +95,30 @@ export function submenuContextMenuClass() {
         li.addEventListener("pointerenter", () => this._mamOpen(li));
         li.addEventListener("pointerleave", () => this._mamScheduleClose(li));
       }
+      // Once the menu is placed: point each caret to the side its submenu will open on.
+      requestAnimationFrame(() => {
+        for ( const li of menu.querySelectorAll(".mam-has-submenu") ) this._mamPointCaret(li, this._mamOpensRight(menu));
+      });
+    }
+
+    /**
+     * Is there room for a submenu on the right of the menu? (The chat sidebar is on the right, sheets usually not.)
+     * @param {HTMLElement} menu
+     * @param {number} [width]  Width of the submenu; its minimum width before it was shown.
+     * @returns {boolean}
+     */
+    _mamOpensRight(menu, width=150) {
+      return (document.documentElement.clientWidth - menu.getBoundingClientRect().right) >= width;
+    }
+
+    /**
+     * @param {HTMLElement} li
+     * @param {boolean} right
+     */
+    _mamPointCaret(li, right) {
+      const caret = li.querySelector(":scope > .mam-sub-caret");
+      caret?.classList.toggle("fa-caret-right", right);
+      caret?.classList.toggle("fa-caret-left", !right);
     }
 
     /**
@@ -121,9 +145,10 @@ export function submenuContextMenuClass() {
       const menuRect = menu.getBoundingClientRect();
       const itemRect = li.getBoundingClientRect();
       const { width, height } = sub.getBoundingClientRect();
-      const { clientWidth, clientHeight } = document.documentElement;
-      const roomRight = clientWidth - menuRect.right;
-      const left = (roomRight >= width) ? menuRect.right - 2 : Math.max(0, menuRect.left - width + 2);
+      const { clientHeight } = document.documentElement;
+      const right = this._mamOpensRight(menu, width);
+      this._mamPointCaret(li, right);
+      const left = right ? menuRect.right - 2 : Math.max(0, menuRect.left - width + 2);
       const top = Math.max(0, Math.min(itemRect.top - 4, clientHeight - height));
       Object.assign(sub.style, { left: `${left}px`, top: `${top}px` });
     }
