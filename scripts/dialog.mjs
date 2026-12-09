@@ -2,6 +2,7 @@ import { HARD_MAX_ATTACKS, TEMPLATES, loc, setting } from "./constants.mjs";
 import { isLimited, performMultiAttack, resolveUsage } from "./roller.mjs";
 import { featuresContext, wireFeatures } from "./features.mjs";
 import { attachExtra, extrasContext, wireExtras } from "./extras.mjs";
+import { templateExtras, templateFeatures, templateSelectContext, wireTemplates } from "./templates.mjs";
 import { spellCount, spellRule } from "./spell-rules.mjs";
 
 /**
@@ -156,15 +157,18 @@ function dialogClasses() {
   class MultiAttackRollDialog extends AttackRollConfigurationDialog {
     static DEFAULT_OPTIONS = {
       classes: ["multi-attack-dialog"], multiAttack: null, multiAttackExtras: null, multiAttackFeatures: null,
-      onMultiAttack: null
+      multiAttackTemplates: null, onMultiAttack: null
     };
 
     static PARTS = (() => {
       const { formulas, configuration, buttons, ...rest } = AttackRollConfigurationDialog.PARTS;
       return {
+        multiAttackTemplate: { template: TEMPLATES.templateSelect },
+        multiAttackSave: { template: TEMPLATES.templateSave },
         formulas, multiAttack: { template }, configuration, ...rest,
         multiAttackExtras: { template: TEMPLATES.extras },
-        multiAttackFeatures: { template: TEMPLATES.features }, buttons
+        multiAttackFeatures: { template: TEMPLATES.features },
+        buttons
       };
     })();
 
@@ -174,6 +178,10 @@ function dialogClasses() {
       if ( this.options.multiAttack?.showCount === false ) delete parts.multiAttack;
       if ( !this.options.multiAttackFeatures ) delete parts.multiAttackFeatures;
       if ( !this.options.multiAttackExtras ) delete parts.multiAttackExtras;
+      if ( !this.options.multiAttackTemplates ) {
+        delete parts.multiAttackTemplate;
+        delete parts.multiAttackSave;
+      }
       return parts;
     }
 
@@ -183,7 +191,62 @@ function dialogClasses() {
       if ( partId === "multiAttack" ) context.ma = countContext(this.options.multiAttack);
       if ( partId === "multiAttackFeatures" ) context.mf = featuresContext(this.options.multiAttackFeatures);
       if ( partId === "multiAttackExtras" ) context.mx = extrasContext(this.options.multiAttackExtras);
+      if ( partId === "multiAttackTemplate" ) context.mt = templateSelectContext(this.options.multiAttackTemplates);
       return context;
+    }
+
+    /**
+     * The dialog's current setup, in the form a template saves it.
+     * @returns {Partial<import("./templates.mjs").MultiAttackTemplate>}
+     */
+    _currentSetup() {
+      const state = this.options.multiAttack;
+      const templates = this.options.multiAttackTemplates;
+      const get = name => this.form?.elements.namedItem(name)?.value;
+      const chosen = (state.showCount !== false) ? readCount(get, state)
+        : ((state.targets.length > 1) ? { perTarget: state.perTarget } : { count: state.count });
+      const count = chosen.count ?? (chosen.perTarget ?? []).reduce((t, n) => t + n, 0);
+      return {
+        item: templates.item.id,
+        activity: templates.activity.id,
+        count,
+        extras: (this.options.multiAttackExtras?.list ?? []).map(e => {
+          // Rule spells at their own number are saved at their base number, so they follow the cast level.
+          const spell = (e.auto && (e.count === e.auto)) ? fromUuidSync(e.uuid, { strict: false }) : null;
+          return { id: e.id, activity: e.activity, count: spell ? spellCount(spell, 0) : e.count, mode: e.mode || "" };
+        }),
+        features: (this.options.multiAttackFeatures?.list ?? []).map(f => ({
+          id: f.uuid.split(".").pop(), activity: f.activity ?? null, uses: f.limited ? f.uses : 0,
+          riderMode: f.riderMode ?? null
+        }))
+      };
+    }
+
+    /**
+     * Apply a template. Another main item (or activity) reopens Multi Attack with it.
+     * @param {import("./templates.mjs").MultiAttackTemplate} template
+     */
+    _loadTemplate(template) {
+      const templates = this.options.multiAttackTemplates;
+      const actor = templates.actor;
+      if ( (template.item !== templates.item.id) || (template.activity !== templates.activity.id) ) {
+        const item = actor.items.get(template.item);
+        if ( !item ) {
+          ui.notifications.warn(loc("MULTIATTACK.Templates.MissingItem", { name: template.name }));
+          return;
+        }
+        this.close();
+        openMultiAttack(item, { config: { activity: template.activity, template } });
+        return;
+      }
+      const state = this.options.multiAttack;
+      state.count = Math.clamp(Number(template.count) || 1, 1, state.max);
+      const n = state.targets.length;
+      state.perTarget = n > 1 ? distribute(Math.max(state.count, n), n) : [];
+      this.options.multiAttackExtras?.list.splice(0, Infinity, ...templateExtras(actor, template, getAttackActivities));
+      this.options.multiAttackFeatures?.list.splice(0, Infinity, ...templateFeatures(actor, template));
+      templates.loaded = template.id;
+      this.render({ parts: ["multiAttack", "multiAttackExtras", "multiAttackFeatures", "multiAttackTemplate"] });
     }
 
     /** @inheritDoc */
@@ -209,6 +272,12 @@ function dialogClasses() {
           return true;
         };
         wireFeatures(this, features);
+      }
+      const templates = this.options.multiAttackTemplates;
+      if ( templates ) {
+        templates.current = () => this._currentSetup();
+        templates.load = template => this._loadTemplate(template);
+        wireTemplates(this, templates);
       }
     }
 
@@ -349,7 +418,9 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   }
 
   // Pick the attack activity.
-  let activity = isActivity ? subject : (config.activity ? item.system.activities.get(config.activity) : null);
+  const template = config.template ?? null;
+  const activityId = config.activity ?? template?.activity;
+  let activity = isActivity ? subject : (activityId ? item.system.activities.get(activityId) : null);
   if ( !activity ) {
     if ( configure && (activities.length > 1) ) {
       activity = await dialogClasses().AttackChoiceDialog.create(item);
@@ -363,7 +434,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const max = maxAttacks();
   // Spells with several attacks of their own (Eldritch Blast, Scorching Ray...) count them; others start at 2.
   const ruled = !!spellRule(item);
-  const count = Math.clamp(config.count ?? (ruled ? spellCount(item, 0) : 2), 1, max);
+  const count = Math.clamp(config.count ?? template?.count ?? (ruled ? spellCount(item, 0) : 2), 1, max);
   /** @type {CountState} */
   const state = {
     count, max, targets, item: ruled ? item : null,
@@ -407,13 +478,14 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     applicationClass: MultiAttackRollDialog,
     options: {
       multiAttack: { ...state, ...(chosen ?? {}), showCount: !chosen },
-      multiAttackFeatures: { actor: item.actor, item, list: [] },
+      multiAttackFeatures: { actor: item.actor, item, list: template ? templateFeatures(item.actor, template) : [] },
       multiAttackExtras: {
         actor: item.actor, item, max, targets,
-        list: [],
+        list: template ? templateExtras(item.actor, template, getAttackActivities) : [],
         attackActivities: getAttackActivities,
         chooseActivity: extra => dialogClasses().AttackChoiceDialog.create(extra)
       },
+      multiAttackTemplates: { actor: item.actor, item, activity, loaded: template?.id ?? null },
       onMultiAttack: result => rolled = result,
       window: { title: loc("MULTIATTACK.Dialog.Title") }
     }

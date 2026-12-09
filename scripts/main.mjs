@@ -5,6 +5,8 @@ import { canMultiAttack, getAttackActivities, openMultiAttack } from "./dialog.m
 import { SPELL_RULES } from "./spell-rules.mjs";
 import { performMultiAttack } from "./roller.mjs";
 import { registerShortcut } from "./shortcut.mjs";
+import { enableSubmenus } from "./context-menu.mjs";
+import { templatesForItem } from "./templates.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -23,7 +25,8 @@ Hooks.once("init", () => {
   const TRAY_TYPES = CONFIG.ChatMessage.documentClass?.TRAY_TYPES;
   if ( Array.isArray(TRAY_TYPES) && !TRAY_TYPES.includes(TRAY_TAG) ) TRAY_TYPES.push(TRAY_TAG);
 
-  foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.dialog, TEMPLATES.extras, TEMPLATES.features]);
+  foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.dialog, TEMPLATES.extras, TEMPLATES.features,
+    TEMPLATES.templateSave, TEMPLATES.templateSelect]);
 
   // Public API: game.modules.get("dnd5e-multi-attack").api
   game.modules.get(MODULE_ID).api = {
@@ -86,11 +89,32 @@ const menuEntry = onClick => ({
 // Item rows on actor sheets (characters & NPCs).
 Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
   if ( !canMultiAttack(item) ) return;
-  const entry = menuEntry(() => openMultiAttack(item));
-  // Put it right after "Display Card" when possible, otherwise at the end.
+  const entries = [menuEntry(() => openMultiAttack(item))];
+
+  // "MA Templates" submenu: the actor's templates that use this item, each opening its configured Multi Attack.
+  const templates = templatesForItem(item);
+  if ( templates.length && ui.context?.menuItems === menuItems ) {
+    enableSubmenus(ui.context);
+    entries.push({
+      label: "MULTIATTACK.Templates.Menu",
+      icon: '<i class="fa-solid fa-layer-group fa-fw"></i>',
+      group: "action",
+      submenu: () => templates.map(template => ({
+        label: template.name,
+        icon: "fa-solid fa-swords",
+        onClick: () => {
+          const main = item.actor.items.get(template.item);
+          if ( main ) openMultiAttack(main, { config: { activity: template.activity, template } });
+          else ui.notifications.warn(loc("MULTIATTACK.Templates.MissingItem", { name: template.name }));
+        }
+      }))
+    });
+  }
+
+  // Put them right after "Display Card" when possible, otherwise at the end.
   const index = menuItems.findIndex(m => m.label === "DND5E.DisplayCard");
-  if ( index >= 0 ) menuItems.splice(index + 1, 0, entry);
-  else menuItems.push(entry);
+  if ( index >= 0 ) menuItems.splice(index + 1, 0, ...entries);
+  else menuItems.push(...entries);
 });
 
 // Individual activity rows (e.g. an item with several attack activities).

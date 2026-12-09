@@ -32,17 +32,17 @@ export function submenuContextMenuClass() {
       super(container, selector, menuItems.map(MultiAttackContextMenu.#wrap), {
         ...options,
         onOpen: target => {
-          this.#target = target;
+          this._mamTarget = target;
           return onOpen?.(target);
         }
       });
     }
 
     /** @type {HTMLElement|null} */
-    #target = null;
+    _mamTarget = null;
 
     /** Pending close of a submenu. */
-    #closeTimer = null;
+    _mamCloseTimer = null;
 
     /**
      * Hide categories with nothing in them.
@@ -67,7 +67,7 @@ export function submenuContextMenuClass() {
       await super._onRenderEntries?.(menu, options);
       for ( const item of this.menuItems ) {
         if ( (typeof item.submenu !== "function") || !menu.contains(item.element) ) continue;
-        const children = item.submenu(this.#target).filter(c => c.visible !== false);
+        const children = item.submenu(this._mamTarget).filter(c => c.visible !== false);
         const li = item.element;
         li.classList.add("mam-has-submenu");
         li.insertAdjacentHTML("beforeend", '<i class="fa-solid fa-caret-left mam-sub-caret" inert></i>');
@@ -92,8 +92,8 @@ export function submenuContextMenuClass() {
         li._mamChildren = children;
         li.append(sub);
 
-        li.addEventListener("pointerenter", () => this.#open(li));
-        li.addEventListener("pointerleave", () => this.#scheduleClose(li));
+        li.addEventListener("pointerenter", () => this._mamOpen(li));
+        li.addEventListener("pointerleave", () => this._mamScheduleClose(li));
       }
     }
 
@@ -101,11 +101,11 @@ export function submenuContextMenuClass() {
      * Show a category's submenu beside it, on the side with room (the chat sidebar is on the right).
      * @param {HTMLElement} li
      */
-    #open(li) {
-      clearTimeout(this.#closeTimer);
+    _mamOpen(li) {
+      clearTimeout(this._mamCloseTimer);
       const menu = li.closest("#context-menu");
       for ( const other of menu?.querySelectorAll(".mam-has-submenu.open") ?? [] ) {
-        if ( other !== li ) this.#hide(other);
+        if ( other !== li ) this._mamHide(other);
       }
       const sub = li.querySelector(":scope > .mam-submenu");
       if ( !sub || !menu ) return;
@@ -132,15 +132,15 @@ export function submenuContextMenuClass() {
      * Close a submenu after a short delay, unless the pointer comes back.
      * @param {HTMLElement} li
      */
-    #scheduleClose(li) {
-      clearTimeout(this.#closeTimer);
-      this.#closeTimer = setTimeout(() => this.#hide(li), 250);
+    _mamScheduleClose(li) {
+      clearTimeout(this._mamCloseTimer);
+      this._mamCloseTimer = setTimeout(() => this._mamHide(li), 250);
     }
 
     /**
      * @param {HTMLElement} li
      */
-    #hide(li) {
+    _mamHide(li) {
       li.classList.remove("open");
       const sub = li.querySelector(":scope > .mam-submenu");
       if ( sub?.matches(":popover-open") ) sub.hidePopover();
@@ -154,19 +154,31 @@ export function submenuContextMenuClass() {
       event.preventDefault();
       event.stopPropagation();
       // A click on the category itself (touch screens): open its submenu.
-      if ( !child ) return this.#open(category);
+      if ( !child ) return this._mamOpen(category);
       const entry = category._mamChildren?.[Number(child.dataset.mamSub)];
       if ( entry?.disabled ) return;
-      entry?.onClick?.(event, this.#target);
+      entry?.onClick?.(event, this._mamTarget);
       this.close();
     }
 
     /** @inheritDoc */
     async close(options) {
-      clearTimeout(this.#closeTimer);
+      clearTimeout(this._mamCloseTimer);
       for ( const sub of document.querySelectorAll("#context-menu .mam-submenu:popover-open") ) sub.hidePopover();
       return super.close(options);
     }
   };
   return _class;
+}
+
+/**
+ * Give an existing dnd5e context menu (the actor sheet's item menu) submenu support for this opening: entries with a
+ * `submenu` function become categories. The instance only borrows the methods; its own entries are unchanged.
+ * @param {ContextMenu} menu
+ */
+export function enableSubmenus(menu) {
+  const Class = submenuContextMenuClass();
+  if ( !menu || (menu instanceof Class) ) return;
+  if ( !(menu instanceof Object.getPrototypeOf(Class.prototype).constructor) ) return;
+  Object.setPrototypeOf(menu, Class.prototype);
 }

@@ -5,6 +5,8 @@ export const TEMPLATES = {
   dialog: `modules/${MODULE_ID}/templates/dialog.hbs`,
   extras: `modules/${MODULE_ID}/templates/extras.hbs`,
   features: `modules/${MODULE_ID}/templates/features.hbs`,
+  templateSave: `modules/${MODULE_ID}/templates/template-save.hbs`,
+  templateSelect: `modules/${MODULE_ID}/templates/template-select.hbs`,
   rollCompact: "systems/dnd5e/templates/chat/parts/roll-compact.hbs"
 };
 export const TRAY_TAG = "multi-attack-damage-application";

@@ -1,0 +1,23 @@
+<div class="form-group multi-attack-template" {{#unless mt.templates.length}}hidden{{/unless}}>
+    <label>{{ localize "MULTIATTACK.Templates.Label" }}</label>
+    <div class="form-fields">
+        <select data-template-select aria-label="{{ localize "MULTIATTACK.Templates.Label" }}">
+            <option value="">{{ localize "MULTIATTACK.Templates.None" }}</option>
+            {{#each mt.templates}}
+            <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+            {{/each}}
+        </select>
+        {{#if mt.loaded}}{{#if mt.canEdit}}
+        <button type="button" class="mam-step" data-template-action="rename"
+                data-tooltip="{{ localize "MULTIATTACK.Templates.Rename" }}"
+                aria-label="{{ localize "MULTIATTACK.Templates.Rename" }}">
+            <i class="fa-solid fa-pen" inert></i>
+        </button>
+        <button type="button" class="mam-step" data-template-action="delete"
+                data-tooltip="{{ localize "MULTIATTACK.Templates.Delete" }}"
+                aria-label="{{ localize "MULTIATTACK.Templates.Delete" }}">
+            <i class="fa-solid fa-trash" inert></i>
+        </button>
+        {{/if}}{{/if}}
+    </div>
+</div>
