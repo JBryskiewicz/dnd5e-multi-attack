@@ -771,16 +771,12 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   color: var(--dnd5e-color-gold, inherit);
 }
 
-/* Single attack card: the row marker is an icon (it still toggles hit / miss) */
-.message .mam-row .mam-index > i { font-size: var(--font-size-10); }
-
-/* Single attack card: the item's name is a link (hover: item tooltip, click: open the item) styled as the title */
+/* The item's name in the card header is a link (hover: item tooltip, click: open the item) styled as the title */
 .message .multi-attack-card .card-header .name-stacked .mam-item-link {
   background: none;
   border: none;
   padding: 0;
   color: inherit;
-  cursor: help;
+  cursor: pointer;
 }
-.message .multi-attack-card .card-header .name-stacked a.mam-item-link { cursor: pointer; }
 .message .multi-attack-card .card-header .name-stacked a.mam-item-link:hover { text-decoration: underline dotted; }

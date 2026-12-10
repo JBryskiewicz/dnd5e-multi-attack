@@ -4,7 +4,6 @@ import {
   beginSpellConcentration, damageActivity, endSpellConcentration, refundDeltas, riderLimit, spendFeature
 } from "./features.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
-import { showsItemDescription, storedItemTooltip } from "./item-tooltip.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -13,7 +12,7 @@ import { showsItemDescription, storedItemTooltip } from "./item-tooltip.mjs";
 export function createMessageDataClass() {
   const { RollMessageData } = dnd5e.dataModels.chatMessage;
   const {
-    ArrayField, BooleanField, DocumentIdField, HTMLField, NumberField, ObjectField, SchemaField, SetField, StringField
+    ArrayField, BooleanField, DocumentIdField, NumberField, ObjectField, SchemaField, SetField, StringField
   } = foundry.data.fields;
   const renderTemplate = foundry.applications.handlebars.renderTemplate;
 
@@ -108,19 +107,6 @@ export function createMessageDataClass() {
           startConcentration: new BooleanField(),
           concentration: new StringField({ blank: false, initial: null, nullable: true })
         })),
-        // A single attack rolled by a plain item use (setting "Auto-Roll Single Attacks"): the card also stands in
-        // for the native usage card, so it keeps that card's description and effects.
-        single: new SchemaField({
-          name: new StringField(),
-          img: new StringField(),
-          // The description the native card would have shown, and whether the item had a chat description (then
-          // players see it even when the GM conceals item descriptions).
-          description: new HTMLField(),
-          chatDescription: new BooleanField(),
-          chatFlavor: new HTMLField(),
-          effects: new ArrayField(new StringField({ blank: false })),
-          concentration: new StringField({ blank: false, initial: null, nullable: true })
-        }, { required: false, nullable: true, initial: null }),
         applied: new ArrayField(new SchemaField({
           id: new StringField({ blank: false, required: true }),
           source: new StringField({ choices: ["row", "tray"], blank: false, required: true }),
@@ -915,23 +901,6 @@ export function createMessageDataClass() {
     /*  Rendering                                   */
     /* -------------------------------------------- */
 
-    /**
-     * Effects of a single attack's activity (read by dnd5e's <effect-application> tray).
-     * @returns {Promise<ActiveEffect5e[]>}
-     */
-    async getEffects() {
-      const item = this.parent.getAssociatedItem();
-      const effects = await Promise.all((this.single?.effects ?? []).map(async uuid => {
-        const effect = await fromUuid(uuid, { relative: item });
-        if ( effect ) return effect;
-        const { id, type } = foundry.utils.parseUuid(uuid, { relative: item }) ?? {};
-        return (type === "ActiveEffect") ? item?.effects.get(id) : null;
-      }));
-      return effects.filter(_ => _);
-    }
-
-    /* -------------------------------------------- */
-
     /** @override */
     async _prepareContext(options) {
       const isPrivate = !this.parent.isContentVisible;
@@ -944,30 +913,15 @@ export function createMessageDataClass() {
       // Header, mastery & properties (same as the native attack card).
       const item = this.parent.getAssociatedItem();
       const activity = this.parent.getAssociatedActivity();
-      const single = this.single;
-      context.single = !!single;
       if ( !isPrivate && item ) context.header = {
         item, activity: this.activity,
-        subtitle: single ? (this.activity?.name ?? "") : [this.activity?.name, loc("MULTIATTACK.Title")].filterJoin(" • ")
+        subtitle: [this.activity?.name, loc("MULTIATTACK.Title")].filterJoin(" • ")
       };
       // The item's name links it; hovering shows its tooltip with the description the native card would have shown
-      // (item-tooltip.mjs). Single attack: once the item is gone, the card's stored copy is the tooltip.
+      // (item-tooltip.mjs).
       if ( context.header ) {
         context.header.activityId = activity?.id ?? "";
         context.header.link = !!fromUuidSync(item.uuid, { strict: false });
-      }
-      if ( single && !isPrivate ) {
-        context.header ??= { activity: this.activity, subtitle: this.activity?.name ?? "" };
-        context.header.chatFlavor = single.chatFlavor || "";
-        if ( !context.header.link ) {
-          context.header.item = { name: single.name || item?.name || "", img: single.img || item?.img };
-          context.header.fallbackTooltip = await storedItemTooltip({
-            name: context.header.item.name,
-            img: context.header.item.img,
-            subtitle: context.header.subtitle,
-            description: showsItemDescription(single.chatDescription) ? single.description : ""
-          });
-        }
       }
       const mastery = CONFIG.DND5E.weaponMasteries[this.mastery];
       if ( mastery && !isPrivate ) context.mastery = { label: mastery.label, reference: mastery.reference };
@@ -1114,7 +1068,7 @@ export function createMessageDataClass() {
           const rows = this.rows.map((row, i) => ({ row, i })).filter(({ row }) => !row.voided
             && ((this.targets.length === 1) || (row.target === t)));
           const hits = rows.filter(({ i }) => evaluations[i].hit).length;
-          const summary = (rows.length && !single) ? (reveal ? `${hits}/${rows.length}` : `${rows.length}`) : "";
+          const summary = rows.length ? (reveal ? `${hits}/${rows.length}` : `${rows.length}`) : "";
           return { ...target, showAC, hasAC: target.ac !== null, summary };
         });
       }
@@ -1136,16 +1090,6 @@ export function createMessageDataClass() {
         });
       // Damage application is the GM's job: the tray is GM-only, whatever dnd5e's player tray setting says.
       context.showTray = canManage && context.attacks.some(a => a.damage);
-
-      // Single attack: the effects tray of the native usage card, under the same rules.
-      if ( single?.effects.length && !isPrivate ) {
-        const activityDoc = this.parent.getAssociatedActivity();
-        const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
-        const allowPlayer = this.targets?.some(t => TargetsField.resolve(t).token?.isOwner)
-          || ((this.parent.author?.id === game.user.id) && (activityDoc?.target?.affects?.type === "self"));
-        const canApply = game.user.isGM || (dnd5e.settings.allowPlayerEffectsTray && allowPlayer);
-        context.effects = canApply ? await this.getEffects() : [];
-      }
 
       // Attached features (Action Surge, Sneak Attack...).
       context.featuresLabel = loc("MULTIATTACK.Card.FeaturesCount", { n: this.features.length });

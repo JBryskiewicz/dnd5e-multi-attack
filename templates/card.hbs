@@ -1,10 +1,9 @@
-<div class="chat-card multi-attack-card {{#if single}}mam-single{{/if}}">
+<div class="chat-card multi-attack-card">
 
-    {{!-- Header --}}
-    {{!-- The item's name links it. Its tooltip shows the description the native card would show (item-tooltip.mjs);
-          on a single attack card whose item is gone, the card's stored copy. --}}
+    {{!-- Header: the item's name links it. Its tooltip shows the description the native card would show
+          (item-tooltip.mjs). --}}
     {{#with header}}
-    <section class="card-header {{#unless chatFlavor}}no-description{{/unless}}">
+    <section class="card-header no-description">
         <div class="item-icon" {{#if link}}data-action="showDocument" data-uuid="{{ item.uuid }}"{{/if}}>
             <img class="gold-icon" src="{{ item.img }}" alt="{{ item.name }}">
         </div>
@@ -16,10 +15,6 @@
             <a class="title content-link mam-item-link" draggable="true" data-link data-uuid="{{ item.uuid }}"
                data-mam-item-tooltip data-mam-activity="{{ activityId }}" data-tooltip="{{ item.name }}"
                data-tooltip-direction="LEFT">{{ item.name }}</a>
-            {{else if fallbackTooltip}}
-            <span class="title mam-item-link" data-tooltip-html="{{ fallbackTooltip }}"
-                  data-tooltip-class="dnd5e2 dnd5e-tooltip item-tooltip document-tooltip"
-                  data-tooltip-direction="LEFT">{{ item.name }}</span>
             {{else}}
             <span class="title">{{ item.name }}</span>
             {{/if}}
@@ -28,9 +23,6 @@
             {{/if}}
         </div>
     </section>
-    {{#if chatFlavor}}
-    <section class="card-flavor">{{{ chatFlavor }}}</section>
-    {{/if}}
     {{/with}}
 
     {{!-- Supplements --}}
@@ -102,8 +94,8 @@
 </section>
 {{/if}}
 
-{{!-- Retroactive roll mode for all attacks (a single attack uses its row's right-click menu) --}}
-{{#if canEdit}}{{#if hasAttacks}}{{#unless single}}
+{{!-- Retroactive roll mode for all attacks --}}
+{{#if canEdit}}{{#if hasAttacks}}
 <section class="icon-row mam-modes">
     <i class="fa-fw fa-solid fa-dice-d20" aria-label="{{ localize "MULTIATTACK.Card.RollMode" }}"
        data-tooltip="{{ localize "MULTIATTACK.Card.RollMode" }}"></i>
@@ -114,14 +106,14 @@
         {{/each}}
     </div>
 </section>
-{{/unless}}{{/if}}{{/if}}
+{{/if}}{{/if}}
 
 {{!-- One row per attack: # | to hit | damage | crit | apply --}}
 <div class="mam-rows">
     {{#each attacks}}
     <section class="icon-row mam-row {{ state }} {{ advantage }} {{#if applied}}applied{{/if}}" data-row="{{ index }}">
         <span class="mam-index" {{#if @root.canManage}}data-action="mamToggleHit"{{/if}}
-              data-tooltip="{{ tooltip }}">{{#if @root.single}}<i class="fa-solid fa-crosshairs" inert></i>{{else}}{{ n }}{{/if}}</span>
+              data-tooltip="{{ tooltip }}">{{ n }}</span>
         {{#if source}}
         <img class="mam-row-source" src="{{ source.img }}" alt="{{ source.name }}" data-tooltip="{{ source.name }}">
         {{/if}}
@@ -191,26 +183,15 @@
     {{/each}}
 </div>
 
-{{!-- Total (a single attack's damage is its row) --}}
-{{#unless single}}
+{{!-- Total --}}
 <section class="icon-row mam-total">
     <i class="fa-fw fa-solid fa-calculator" aria-label="{{ localize "MULTIATTACK.Card.Total" }}"></i>
     <span class="mam-total-label">{{ totalLabel }}</span>
     <strong class="mam-total-value">{{ total }}</strong>
 </section>
-{{/unless}}
 
 {{#if showTray}}
 <multi-attack-damage-application class="dnd5e2"></multi-attack-damage-application>
-{{/if}}
-
-{{!-- Single attack: the activity's effects, as on the native usage card --}}
-{{#if effects.length}}
-<effect-application class="dnd5e2">
-    {{#each effects}}
-    <option value="{{ uuid }}"></option>
-    {{/each}}
-</effect-application>
 {{/if}}
 
 {{!-- Attached features: a collapsible tray at the bottom, like the native Apply tray --}}

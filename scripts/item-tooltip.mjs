@@ -1,7 +1,8 @@
 import { MODULE_ID } from "./constants.mjs";
 
 /**
- * The item link on a single attack card (single.mjs) shows dnd5e's own rich item tooltip, like every content link.
+ * The item links on a Multi Attack card (its item, additional weapons and spells, attached features) show dnd5e's
+ * own rich item tooltip, like every content link.
  * dnd5e's tooltip always shows the item's full description and ignores "Conceal Item Descriptions". On our links only
  * (`data-mam-item-tooltip`), the description is replaced with what the native chat card would have shown:
  * - the chat description when the item has one (everyone sees it);
@@ -66,15 +67,4 @@ async function cardTooltip(item, element, options) {
     content: await foundry.applications.handlebars.renderTemplate(template, context),
     classes: ITEM_TOOLTIP_CLASSES
   };
-}
-
-/**
- * The same tooltip built from a card's stored copy, for when the item is gone.
- * @param {{name: string, img: string, subtitle?: string, description?: string}} data
- * @returns {Promise<string>}
- */
-export async function storedItemTooltip({ name, img, subtitle="", description="" }) {
-  return foundry.applications.handlebars.renderTemplate(ITEM_TOOLTIP, {
-    name, img, subtitle, description, properties: [], config: CONFIG.DND5E
-  });
 }
