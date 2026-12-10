@@ -1,43 +1,37 @@
 <div class="chat-card multi-attack-card {{#if single}}mam-single{{/if}}">
 
     {{!-- Header --}}
-    {{#if single}}
-    {{!-- Single attack: the native usage card's header, with its collapsible description --}}
+    {{!-- The item's name links it. Its tooltip shows the description the native card would show (item-tooltip.mjs);
+          on a single attack card whose item is gone, the card's stored copy. --}}
     {{#with header}}
-    <section class="card-header {{#unless (or description chatFlavor)}}no-description{{/unless}} {{#if collapsed}}collapsed{{/if}}"
-             {{#if description}} data-action="toggleDescription"{{/if}} {{~#if concealed}} data-concealed{{/if}}>
-        <div class="item-icon" data-action="showDocument" data-uuid="{{ item.uuid }}">
+    <section class="card-header {{#unless chatFlavor}}no-description{{/unless}}">
+        <div class="item-icon" {{#if link}}data-action="showDocument" data-uuid="{{ item.uuid }}"{{/if}}>
             <img class="gold-icon" src="{{ item.img }}" alt="{{ item.name }}">
         </div>
         {{#if activity.uuid}}
         <div class="activity-icon">{{ dnd5e-icon activity.img alt=activity.name classes="gold-icon" }}</div>
         {{/if}}
         <div class="name-stacked">
+            {{#if link}}
+            <a class="title content-link mam-item-link" draggable="true" data-link data-uuid="{{ item.uuid }}"
+               data-mam-item-tooltip data-mam-activity="{{ activityId }}" data-tooltip="{{ item.name }}"
+               data-tooltip-direction="LEFT">{{ item.name }}</a>
+            {{else if fallbackTooltip}}
+            <span class="title mam-item-link" data-tooltip-html="{{ fallbackTooltip }}"
+                  data-tooltip-class="dnd5e2 dnd5e-tooltip item-tooltip document-tooltip"
+                  data-tooltip-direction="LEFT">{{ item.name }}</span>
+            {{else}}
             <span class="title">{{ item.name }}</span>
+            {{/if}}
             {{#if subtitle}}
             <span class="subtitle">{{ subtitle }}</span>
             {{/if}}
         </div>
-        {{#if description}}
-        <div class="chevron">
-            <i class="fa-solid fa-chevron-down" inert></i>
-        </div>
-        {{/if}}
     </section>
     {{#if chatFlavor}}
     <section class="card-flavor">{{{ chatFlavor }}}</section>
     {{/if}}
-    {{#if description}}
-    <section class="card-description collapsible {{#if collapsed}}collapsed{{/if}}">
-        <div class="collapsible-content">
-            <div class="wrapper">{{{ description }}}</div>
-        </div>
-    </section>
-    {{/if}}
     {{/with}}
-    {{else}}
-    {{> "dnd5e.card-header" }}
-    {{/if}}
 
     {{!-- Supplements --}}
     {{#if mastery}}
@@ -57,7 +51,8 @@
     <ul class="unlist mam-sources">
         {{#each sources}}
         <li class="{{#if refunded}}refunded{{/if}}" {{#if canRefund}}data-source="{{ index }}"{{/if}}>
-            <a class="content-link" draggable="true" data-link data-uuid="{{ uuid }}">
+            <a class="content-link" draggable="true" data-link data-uuid="{{ uuid }}" data-mam-item-tooltip
+               data-mam-activity="{{ activityId }}" data-tooltip="{{ name }}" data-tooltip-direction="LEFT">
                 <img src="{{ img }}" alt="">
                 <span>{{ name }}</span>
             </a>
@@ -233,6 +228,7 @@
                     {{#each features}}
                     <li class="mam-feature {{#if refunded}}refunded{{/if}}" data-feature="{{ index }}">
                         <a class="content-link mam-feature-link" draggable="true" data-link data-uuid="{{ uuid }}"
+                           data-mam-item-tooltip {{#if activity}}data-mam-activity="{{ activity }}"{{/if}}
                            data-tooltip-html="{{ tooltipHtml }}"
                            data-tooltip-class="dnd5e2 dnd5e-tooltip item-tooltip document-tooltip"
                            data-tooltip-direction="LEFT">

@@ -95,10 +95,14 @@ async function rollSingle(used, usageConfig, results) {
 
   return performMultiAttack(rollActivity, {
     assignments, targets, scaling, advantageMode,
+    // The card links the item (its tooltip shows the description, see item-tooltip.mjs). What the native card would
+    // have shown is kept as well: it is the tooltip once the item is gone.
     single: count === 1 ? {
+      name: item.name,
+      img: item.img,
       description: system.description ?? "",
+      chatDescription: !!item.system.description?.chat,
       chatFlavor: system.activity?.chatFlavor ?? "",
-      concealed: !!system.concealed,
       effects: system.effects ?? [],
       concentration: system.concentration ?? null
     } : null

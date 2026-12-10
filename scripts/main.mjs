@@ -9,6 +9,7 @@ import { enableSubmenus } from "./context-menu.mjs";
 import { findTemplate, templateLabel, templateOwner, templatesForItem } from "./templates.mjs";
 import { registerCleanup } from "./cleanup.mjs";
 import { registerSingleAttack } from "./single.mjs";
+import { registerItemTooltip } from "./item-tooltip.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -24,6 +25,8 @@ Hooks.once("init", () => {
   registerCleanup();
   // Plain attack uses: attack and damage rolled at once onto one compact card.
   registerSingleAttack();
+  // Their item link's tooltip shows the description the native card would show (concealment, chat description).
+  registerItemTooltip();
 
   // Chat message sub-type & its rendering.
   CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();

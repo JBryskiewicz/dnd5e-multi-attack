@@ -4,6 +4,7 @@ import {
   beginSpellConcentration, damageActivity, endSpellConcentration, refundDeltas, riderLimit, spendFeature
 } from "./features.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
+import { showsItemDescription, storedItemTooltip } from "./item-tooltip.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -110,9 +111,13 @@ export function createMessageDataClass() {
         // A single attack rolled by a plain item use (setting "Auto-Roll Single Attacks"): the card also stands in
         // for the native usage card, so it keeps that card's description and effects.
         single: new SchemaField({
+          name: new StringField(),
+          img: new StringField(),
+          // The description the native card would have shown, and whether the item had a chat description (then
+          // players see it even when the GM conceals item descriptions).
           description: new HTMLField(),
+          chatDescription: new BooleanField(),
           chatFlavor: new HTMLField(),
-          concealed: new BooleanField(),
           effects: new ArrayField(new StringField({ blank: false })),
           concentration: new StringField({ blank: false, initial: null, nullable: true })
         }, { required: false, nullable: true, initial: null }),
@@ -945,12 +950,24 @@ export function createMessageDataClass() {
         item, activity: this.activity,
         subtitle: single ? (this.activity?.name ?? "") : [this.activity?.name, loc("MULTIATTACK.Title")].filterJoin(" • ")
       };
-      // Single attack: the native usage card's flavor and collapsible description.
-      if ( single && context.header ) {
+      // The item's name links it; hovering shows its tooltip with the description the native card would have shown
+      // (item-tooltip.mjs). Single attack: once the item is gone, the card's stored copy is the tooltip.
+      if ( context.header ) {
+        context.header.activityId = activity?.id ?? "";
+        context.header.link = !!fromUuidSync(item.uuid, { strict: false });
+      }
+      if ( single && !isPrivate ) {
+        context.header ??= { activity: this.activity, subtitle: this.activity?.name ?? "" };
         context.header.chatFlavor = single.chatFlavor || "";
-        context.header.description = single.description || "";
-        context.header.concealed = single.concealed;
-        context.header.collapsed = !(this.parent._expanded ?? !game.settings.get("dnd5e", "autoCollapseItemCards"));
+        if ( !context.header.link ) {
+          context.header.item = { name: single.name || item?.name || "", img: single.img || item?.img };
+          context.header.fallbackTooltip = await storedItemTooltip({
+            name: context.header.item.name,
+            img: context.header.item.img,
+            subtitle: context.header.subtitle,
+            description: showsItemDescription(single.chatDescription) ? single.description : ""
+          });
+        }
       }
       const mastery = CONFIG.DND5E.weaponMasteries[this.mastery];
       if ( mastery && !isPrivate ) context.mastery = { label: mastery.label, reference: mastery.reference };
@@ -991,10 +1008,11 @@ export function createMessageDataClass() {
           };
         };
         context.sources = [
-          { name: item?.name ?? "", img: item?.img, uuid: item?.uuid, count: mainCount,
+          { name: item?.name ?? "", img: item?.img, uuid: item?.uuid, count: mainCount, activityId: activity?.id,
             ...describe(activity, this.mode, this.mastery) },
           ...this.sources.map((s, i) => ({
             name: s.name, img: s.img, uuid: s.item, count: count(i), index: i,
+            activityId: foundry.utils.parseUuid(s.activity)?.id ?? "",
             ...describe(fromUuidSync(s.activity, { strict: false }), s.mode, s.mastery, s)
           }))
         ];
