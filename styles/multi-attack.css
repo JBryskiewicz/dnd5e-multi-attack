@@ -770,3 +770,6 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   border-color: var(--dnd5e-color-gold, var(--color-border-highlight));
   color: var(--dnd5e-color-gold, inherit);
 }
+
+/* Single attack card: the row marker is an icon (it still toggles hit / miss) */
+.message .mam-row .mam-index > i { font-size: var(--font-size-10); }

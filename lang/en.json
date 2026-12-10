@@ -141,6 +141,8 @@
   "MULTIATTACK.Warning.VoidTray": "This attack's damage was applied with the total: undo it in the tray before cancelling the attack.",
   "MULTIATTACK.Keybinding.Name": "Multi Attack (hold + click item)",
   "MULTIATTACK.Keybinding.Hint": "Hold this key and click a weapon, attack or spell on a character sheet to open Multi Attack instead of using it normally.",
+  "MULTIATTACK.Settings.SingleAutoRoll.Name": "Auto-Roll Single Attacks",
+  "MULTIATTACK.Settings.SingleAutoRoll.Hint": "Using an item's attack rolls the attack and its damage at once and posts one compact card (description, effects, and the Multi Attack row tools: advantage, critical, hit / miss, apply). Turn off to keep dnd5e's own cards, or another roll module's.",
   "MULTIATTACK.Settings.MaxAttacks.Name": "Maximum Attacks",
   "MULTIATTACK.Settings.MaxAttacks.Hint": "Upper limit of attacks rolled in a single Multi Attack.",
   "MULTIATTACK.Settings.RestrictFeatures.Name": "Features Only on NPCs",

@@ -8,6 +8,7 @@ import { registerShortcut } from "./shortcut.mjs";
 import { enableSubmenus } from "./context-menu.mjs";
 import { findTemplate, templateLabel, templateOwner, templatesForItem } from "./templates.mjs";
 import { registerCleanup } from "./cleanup.mjs";
+import { registerSingleAttack } from "./single.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -21,6 +22,8 @@ Hooks.once("init", () => {
   registerShortcut();
   // Templates of deleted items, macros of deleted templates.
   registerCleanup();
+  // Plain attack uses: attack and damage rolled at once onto one compact card.
+  registerSingleAttack();
 
   // Chat message sub-type & its rendering.
   CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();
@@ -83,6 +86,14 @@ async function openTemplate(actorRef, templateRef) {
 /* -------------------------------------------- */
 
 function registerSettings() {
+  game.settings.register(MODULE_ID, "singleAutoRoll", {
+    name: "MULTIATTACK.Settings.SingleAutoRoll.Name",
+    hint: "MULTIATTACK.Settings.SingleAutoRoll.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
   game.settings.register(MODULE_ID, "maxAttacks", {
     name: "MULTIATTACK.Settings.MaxAttacks.Name",
     hint: "MULTIATTACK.Settings.MaxAttacks.Hint",

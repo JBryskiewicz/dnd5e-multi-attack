@@ -21,6 +21,8 @@ import { describeFeature, refundDeltas, setCast, spendFeature, spendFeatures } f
  * @property {number} [scaling]             Scaling of that usage.
  * @property {D20Roll} [firstRoll]          Already evaluated first attack (from the attack roll dialog).
  * @property {TargetDescriptor5e[]} [targets]  Targets captured when the dialog opened.
+ * @property {object} [single]             A single attack from a plain item use: the usage card's description,
+ *                                          flavor and effects, shown on the card instead (see single.mjs).
  * @property {(import("./features.mjs").AttachedFeature|{uuid: string, uses?: number, riderMode?: string, slot?: string}|string)[]} [features]
  *   Features attached to the attack. Their uses are spent (without a usage card) and shown on the card.
  */
@@ -244,7 +246,8 @@ export async function performMultiAttack(activity, config) {
 
   const messageData = {
     type: MESSAGE_TYPE,
-    flavor: loc("MULTIATTACK.Flavor", { item: [item.name, ...sources.map(s => s.name)].join(", ") }),
+    flavor: config.single ? item.name
+      : loc("MULTIATTACK.Flavor", { item: [item.name, ...sources.map(s => s.name)].join(", ") }),
     speaker: ChatMessage.getSpeaker({ actor }),
     sound: CONFIG.sounds.dice,
     rolls: rolls.map(r => r.toJSON()),
@@ -260,7 +263,8 @@ export async function performMultiAttack(activity, config) {
       applicationOptions,
       rows,
       sources,
-      features
+      features,
+      single: config.single ?? null
     },
     flags: {}
   };
