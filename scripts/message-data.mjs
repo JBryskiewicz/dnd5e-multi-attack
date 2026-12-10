@@ -1,4 +1,4 @@
-import { MODULE_ID, TEMPLATES, loc } from "./constants.mjs";
+import { MODULE_ID, TEMPLATES, TEMP_HP_MULTIPLIER, loc } from "./constants.mjs";
 import { preserveDice, setAdvantageMode, showDice, withoutAutoAnimations } from "./roll-utils.mjs";
 import {
   beginSpellConcentration, damageActivity, endSpellConcentration, refundDeltas, riderLimit, spendFeature
@@ -476,7 +476,8 @@ export function createMessageDataClass() {
         return { value: hp.value ?? 0, temp: hp.temp ?? 0, tempmax: hp.tempmax ?? 0 };
       };
       const before = read();
-      await actor.applyDamage(damages, { ...options, origin: this.parent });
+      if ( options.multiplier === TEMP_HP_MULTIPLIER ) await actor.applyTempHP(this.#tempAmount(damages));
+      else await actor.applyDamage(damages, { ...options, origin: this.parent });
       const after = read();
       return {
         actor: actor.uuid,
@@ -515,7 +516,11 @@ export function createMessageDataClass() {
         return { value: hp.value ?? 0, temp: hp.temp ?? 0, tempmax: hp.tempmax ?? 0 };
       };
       const before = read();
-      for ( const { options, damages } of parts ) {
+      // Temporary hit points don't stack: the whole total is granted at once.
+      if ( base.multiplier === TEMP_HP_MULTIPLIER ) {
+        await actor.applyTempHP(this.#tempAmount(parts.flatMap(p => p.damages)));
+      }
+      else for ( const { options, damages } of parts ) {
         await actor.applyDamage(damages, { ...options, isDelta: true, origin: this.parent });
       }
       const after = read();
@@ -526,6 +531,15 @@ export function createMessageDataClass() {
         temp: after.temp - before.temp,
         tempmax: after.tempmax - before.tempmax
       };
+    }
+
+    /**
+     * Temporary hit points granted by some damage: its total, rounded down (resistances don't apply).
+     * @param {DamageDescription[]} damages
+     * @returns {number}
+     */
+    #tempAmount(damages) {
+      return Math.floor(damages.reduce((total, d) => total + Math.max(0, d.value), 0));
     }
 
     /**
@@ -1008,9 +1022,11 @@ export function createMessageDataClass() {
         if ( application ) {
           const names = application.changes.map(c => foundry.utils.escapeHTML(c.name ?? "")).filterJoin(", ");
           const lines = [
-            loc(application.multiplier < 0 ? "MULTIATTACK.Card.AppliedHealing" : "MULTIATTACK.Card.Applied", {
-              multiplier: Math.abs(application.multiplier), targets: names
-            }),
+            application.multiplier === TEMP_HP_MULTIPLIER
+              ? loc("MULTIATTACK.Card.AppliedTemp", { targets: names })
+              : loc(application.multiplier < 0 ? "MULTIATTACK.Card.AppliedHealing" : "MULTIATTACK.Card.Applied", {
+                multiplier: Math.abs(application.multiplier), targets: names
+              }),
             canManage ? loc(`MULTIATTACK.Card.${application.source === "tray" ? "UndoTotalHint" : "UndoHint"}`) : ""
           ];
           applied = { tooltip: lines.filterJoin("<br>"), label: lines.filterJoin(". ") };
@@ -1306,9 +1322,10 @@ export function createMessageDataClass() {
           submenu: () => [
             ["MULTIATTACK.Context.Apply", "fa-solid fa-burst", 1],
             ["MULTIATTACK.Context.ApplyHalf", "fa-solid fa-circle-half-stroke", 0.5],
+            ["MULTIATTACK.Context.ApplyQuarter", "fa-solid fa-chart-pie", 0.25],
             ["MULTIATTACK.Context.ApplyDouble", "fa-solid fa-explosion", 2],
             ["MULTIATTACK.Context.ApplyHealing", "fa-solid fa-heart", -1],
-            ["MULTIATTACK.Context.ApplyHalfHealing", "fa-solid fa-heart-half-stroke", -0.5]
+            ["MULTIATTACK.Context.ApplyTempHP", "fa-solid fa-hourglass-half", TEMP_HP_MULTIPLIER]
           ].map(([label, icon, multiplier]) => ({
             label, icon, onClick: (e, target) => sys().applyRowDamage(rowOf(target), multiplier)
           })) },

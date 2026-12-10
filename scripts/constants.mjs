@@ -14,6 +14,12 @@ export const TRAY_TAG = "multi-attack-damage-application";
 export const HARD_MAX_ATTACKS = 30;
 
 /**
+ * Damage application "multiplier" that means: grant the damage total as temporary hit points (Actor5e#applyTempHP,
+ * which keeps the higher of the current and the new value). Not a real multiplier: it never reaches applyDamage.
+ */
+export const TEMP_HP_MULTIPLIER = -99;
+
+/**
  * Shorthand for a module setting.
  * @param {string} key
  * @returns {*}

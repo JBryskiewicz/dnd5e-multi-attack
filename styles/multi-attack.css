@@ -113,11 +113,11 @@ multi-attack-damage-application .mam-apply-row > .mam-undo {
   font-size: var(--font-size-11);
 }
 
-/* Tray multiplier buttons: space between the heart and the "½" of half healing. */
+/* Tray multiplier buttons: the heart (healing) and the hourglass (temporary hit points), centered. */
 multi-attack-damage-application .multiplier-button > span:has(> i) {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
 }
 
 /* Damage of a missed attack is greyed out (still clickable / applicable). */

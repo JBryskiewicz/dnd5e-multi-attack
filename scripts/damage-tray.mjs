@@ -1,13 +1,12 @@
-import { TRAY_TAG, loc } from "./constants.mjs";
+import { TEMP_HP_MULTIPLIER, TRAY_TAG, loc } from "./constants.mjs";
 
 /**
- * Multiplier buttons of the tray: the native set, with healing shown as a heart and an extra half healing.
+ * Multiplier buttons of the tray: healing (a heart), temporary hit points (as RSReforged), then the damage multipliers.
  * @type {{value: number, html: string, tooltip?: string}[]}
  */
 const MULTIPLIERS = [
   { value: -1, html: '<i class="fa-solid fa-heart" inert></i>', tooltip: "MULTIATTACK.Tray.Healing" },
-  { value: -0.5, html: '<i class="fa-solid fa-heart" inert></i>½', tooltip: "MULTIATTACK.Tray.HalfHealing" },
-  { value: 0, html: "0" },
+  { value: TEMP_HP_MULTIPLIER, html: '<i class="fa-solid fa-hourglass-half" inert></i>', tooltip: "MULTIATTACK.Tray.TempHP" },
   { value: 0.25, html: "¼" },
   { value: 0.5, html: "½" },
   { value: 1, html: "1" },
@@ -100,6 +99,13 @@ export function defineDamageTray() {
     calculateDamage(actor, options) {
       const previous = this.damages;
       this.damages = this.chatMessage.system.getHitDamages(actor);
+      // Temporary hit points: the total, granted only when it beats the actor's current temporary hit points.
+      if ( options?.multiplier === TEMP_HP_MULTIPLIER ) {
+        const amount = Math.floor(this.damages.reduce((t, d) => t + d.value, 0));
+        this.damages = previous;
+        const current = Number(actor.system.attributes?.hp?.temp) || 0;
+        return { active: {}, potential: {}, temp: amount > current ? amount : 0, tempMax: 0, total: 0 };
+      }
       try {
         return super.calculateDamage(actor, options);
       } finally {
