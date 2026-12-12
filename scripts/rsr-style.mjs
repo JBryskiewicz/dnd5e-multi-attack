@@ -1,4 +1,4 @@
-import { MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
+import { MODULE_ID, RSR_TRAY_TAG, TEMPLATES, TEMP_HP_MULTIPLIER, loc, setting } from "./constants.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
 import { TOOLTIP_CLASS, attackTooltipHtml, stateChip, targetChips, wireTargetLink } from "./attack-tooltip.mjs";
 
@@ -250,15 +250,26 @@ async function transformAttack(combined, message) {
   attackSection.before(wrapper);
   addTargets(wrapper, attackMessage);
 
-  // RSReforged's dnd5e damage tray (its "Damage Apply UI" setting): keep it, under the row. It finds its damage
-  // through the closest data-message-id.
-  const tray = damageSection?.querySelector(":scope damage-application");
+  // The GM gets the Multi Attack tray under the row (applies to the attack's target, with Undo). Otherwise
+  // RSReforged's dnd5e damage tray (its "Damage Apply UI" setting) is kept there. Either finds its damage through the
+  // closest data-message-id.
+  const rsrTray = damageSection?.querySelector(":scope damage-application");
+  const tray = ownTray(damageSection, damageMessage) ? document.createElement(RSR_TRAY_TAG) : rsrTray;
   if ( tray ) {
     const holder = document.createElement("div");
     holder.className = "mam-rsr-tray";
     holder.dataset.messageId = damageSection.dataset.messageId;
-    holder.append(tray);
+    if ( tray !== rsrTray ) {
+      tray.classList.add("dnd5e2");
+      // Opens or starts collapsed as dnd5e's own tray would (its "Auto-Collapse Chat Trays", by the roll's age).
+      holder.append(tray);
+      if ( typeof message._collapseTrays === "function" ) {
+        message._collapseTrays.call(Object.create(message, { timestamp: { value: damageMessage.timestamp } }), holder);
+      }
+    }
+    else holder.append(tray);
     wrapper.after(holder);
+    if ( tray !== rsrTray ) watchVisibility(holder);
   }
 
   // Breakdown popovers (as dnd5e links them in ChatMessageDataModel#_onRender).
@@ -267,6 +278,32 @@ async function transformAttack(combined, message) {
   }
   wireRow(wrapper, { attackSection, damageSection, message });
   return true;
+}
+
+/**
+ * dnd5e builds a tray's target list only while it is on screen, and learns that from an observer of the whole card,
+ * which has already fired when the tray is added later: watch the tray's holder ourselves.
+ * @param {HTMLElement} holder
+ */
+function watchVisibility(holder) {
+  const observer = new IntersectionObserver(entries => {
+    if ( !holder.isConnected ) return observer.disconnect();
+    for ( const { isIntersecting } of entries ) {
+      holder.querySelectorAll("recorded-targets").forEach(t => t.visible = isIntersecting);
+    }
+  });
+  observer.observe(holder);
+}
+
+/**
+ * Does this user get the Multi Attack tray for an attack's damage? The GM, when RSReforged offers applying it.
+ * @param {HTMLElement|null} damageSection
+ * @param {ChatMessage5e|null} damageMessage
+ * @returns {boolean}
+ */
+function ownTray(damageSection, damageMessage) {
+  if ( !game.user.isGM || !damageSection || !damageMessage?.isContentVisible ) return false;
+  return !!(sectionApplyButtons(damageSection).length || damageSection.querySelector("damage-application"));
 }
 
 /**
@@ -385,7 +422,6 @@ async function rowContext({ message, attackMessage, roll, attackSection, damageM
   }
 
   const critButton = damageSection?.querySelector('.rsr-overlay-crit [data-action="rsr-retro"]');
-  const applyButton = damageSection?.querySelector('.rsr-damage-buttons-xl [data-action="rsr-apply-damage"][data-multiplier="1"], .rsr-damage-buttons [data-action="rsr-apply-damage"][data-multiplier="1"]');
   return {
     state, advantage, attack, damage,
     tooltip,
@@ -398,8 +434,8 @@ async function rowContext({ message, attackMessage, roll, attackSection, damageM
     })(),
     miss: state === "miss",
     crit: damage ? { pressed: damage.critical, available: !!critButton && !damage.critical } : null,
-    // Damage application is the GM's job, as on the Multi Attack card.
-    canApply: game.user.isGM && !!applyButton && !!damage && !damage.isPrivate
+    // Damage application is the GM's job, as on the Multi Attack card: through our tray under the row.
+    canApply: ownTray(damageSection, damageMessage)
   };
 }
 
@@ -436,10 +472,8 @@ function forward(target, event) {
 function wireRow(wrapper, { attackSection, damageSection, message }) {
   const retro = state => attackSection.querySelector(`.rsr-overlay-multiroll [data-action="rsr-retro"][data-state="${state}"]`);
   const crit = () => damageSection?.querySelector('.rsr-overlay-crit [data-action="rsr-retro"]');
-  const applyButtons = () => [...(damageSection?.querySelectorAll(
-    '.rsr-damage-buttons-xl [data-action^="rsr-apply"], .rsr-damage-buttons [data-action^="rsr-apply"]') ?? [])];
-  const apply = multiplier => applyButtons().find(b => (multiplier === "temp")
-    ? (b.dataset.action === "rsr-apply-temp") : ((b.dataset.action === "rsr-apply-damage") && (Number(b.dataset.multiplier) === multiplier)));
+  // Our tray under the row (the GM's): the row's apply button and menu go through it, so they can be undone.
+  const tray = () => wrapper.nextElementSibling?.querySelector(`:scope > ${RSR_TRAY_TAG}`) ?? null;
   const bonus = type => (type === "attack" ? attackSection : damageSection)?.querySelector(".rsr-addon-bonus-btn");
 
   // GM: toggle hit / miss (Shift + click is the target's, see attack-tooltip.mjs).
@@ -457,11 +491,23 @@ function wireRow(wrapper, { attackSection, damageSection, message }) {
     event.stopPropagation();
     forward(crit(), event);
   });
-  wrapper.querySelector('[data-mam-rsr="apply"]')?.addEventListener("click", event => {
+  const applyButton = wrapper.querySelector('[data-mam-rsr="apply"]');
+  applyButton?.addEventListener("click", event => {
     event.preventDefault();
     event.stopPropagation();
-    forward(apply(1), event);
+    tray()?.quickApply(1);
   });
+  // Disabled while applied, until Undo.
+  const refreshApply = () => {
+    if ( !applyButton ) return;
+    const applied = !!tray()?.application;
+    applyButton.disabled = applied;
+    const label = loc(applied ? "MULTIATTACK.Rsr.Applied" : "MULTIATTACK.Rsr.Apply");
+    applyButton.dataset.tooltip = label;
+    applyButton.ariaLabel = label;
+  };
+  tray()?.addEventListener("mam-tray:state", refreshApply);
+  refreshApply();
 
   const ContextMenu = submenuContextMenuClass();
   new ContextMenu(wrapper, ".mam-row", [
@@ -477,17 +523,18 @@ function wireRow(wrapper, { attackSection, damageSection, message }) {
         ["MULTIATTACK.Rsr.BonusAttack", "fa-solid fa-dice-d20", "attack"],
         ["MULTIATTACK.Rsr.BonusDamage", "fa-solid fa-burst", "damage"]
       ].map(([label, icon, type]) => ({ label, icon, visible: !!bonus(type), onClick: event => forward(bonus(type), event) })) },
-    { label: "MULTIATTACK.Context.ApplyMenu", icon: "fa-solid fa-burst", group: "apply", visible: () => game.user.isGM,
+    { label: "MULTIATTACK.Context.ApplyTarget", icon: "fa-solid fa-burst", group: "apply",
+      visible: () => !!tray() && !tray().application,
       submenu: () => [
         ["MULTIATTACK.Context.Apply", "fa-solid fa-burst", 1],
         ["MULTIATTACK.Context.ApplyHalf", "fa-solid fa-circle-half-stroke", 0.5],
         ["MULTIATTACK.Context.ApplyQuarter", "fa-solid fa-chart-pie", 0.25],
         ["MULTIATTACK.Context.ApplyDouble", "fa-solid fa-explosion", 2],
         ["MULTIATTACK.Context.ApplyHealing", "fa-solid fa-heart", -1],
-        ["MULTIATTACK.Context.ApplyTempHP", "fa-solid fa-hourglass-half", "temp"]
-      ].map(([label, icon, multiplier]) => ({
-        label, icon, visible: !!apply(multiplier), onClick: event => forward(apply(multiplier), event)
-      })) }
+        ["MULTIATTACK.Context.ApplyTempHP", "fa-solid fa-hourglass-half", TEMP_HP_MULTIPLIER]
+      ].map(([label, icon, multiplier]) => ({ label, icon, onClick: () => tray()?.quickApply(multiplier) })) },
+    { label: "MULTIATTACK.Context.Undo", icon: "fa-solid fa-rotate-left", group: "apply",
+      visible: () => !!tray()?.undoable.length, onClick: () => tray()?.undo() }
   ], { jQuery: false });
 }
 

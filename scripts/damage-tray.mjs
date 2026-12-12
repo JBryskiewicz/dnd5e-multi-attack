@@ -285,16 +285,49 @@ function defineRsrDamageTray(Base) {
      */
     async _onApplyDamage(event) {
       event.preventDefault();
-      if ( this.application ) return;
-      this.applyButton.disabled = true;
+      const uuids = Array.from(this.targetList.querySelectorAll("option"), o => o.value);
+      await this.#apply(uuids);
+    }
+
+    /**
+     * Apply from outside the tray (an attack row's button or menu), with a given multiplier: to the roll's recorded
+     * targets the tray has checked, or the selected tokens when the tray is in that mode or nothing was targeted.
+     * Works with the tray collapsed (its target list is only built while it is open and on screen).
+     * @param {number} multiplier
+     * @returns {Promise<boolean>} Was anything applied?
+     */
+    async quickApply(multiplier) {
+      if ( !this.chatMessage || this.application ) return false;
+      const recorded = (this.chatMessage.system?.targets ?? []).map(t => t.token).filter(Boolean);
+      const mode = this.targetList?.targetingMode ?? "targeted";
+      const uuids = ((mode === "targeted") && recorded.length)
+        ? recorded.filter(u => this.targetList?.targetChecked(u) ?? true)
+        : (canvas.tokens?.controlled ?? []).filter(t => t.actor).map(t => t.document.uuid);
+      if ( !uuids.length ) {
+        ui.notifications.warn("MULTIATTACK.Tray.NoTargets", { localize: true });
+        return false;
+      }
+      return this.#apply(uuids, multiplier);
+    }
+
+    /**
+     * Apply to the given tokens this user owns, measuring each change so it can be undone.
+     * @param {string[]} uuids          Token UUIDs.
+     * @param {number} [forceMultiplier]  Replaces the tray's multiplier for every target.
+     * @returns {Promise<boolean>} Was anything applied?
+     */
+    async #apply(uuids, forceMultiplier) {
+      if ( this.application ) return false;
+      if ( this.applyButton ) this.applyButton.disabled = true;
       const changes = [];
-      let multiplier = this.multiplier;
+      let multiplier = forceMultiplier ?? this.multiplier;
       try {
-        for ( const option of this.targetList.querySelectorAll("option") ) {
-          const token = fromUuidSync(option.value);
+        for ( const uuid of uuids ) {
+          const token = fromUuidSync(uuid);
           const actor = token?.actor;
           if ( !token?.isOwner || !actor ) continue;
-          const options = this.getMergedOptions(option.value);
+          const options = this.getMergedOptions(uuid);
+          if ( forceMultiplier !== undefined ) options.multiplier = forceMultiplier;
           if ( !game.user.isGM && !PLAYER_MULTIPLIERS.has(options.multiplier) ) continue;
           multiplier = options.multiplier;
           changes.push(await measureHp(actor, () => (options.multiplier === TEMP_HP_MULTIPLIER)
@@ -303,6 +336,7 @@ function defineRsrDamageTray(Base) {
         }
         // Remembered even when nothing changed, so Apply waits for Undo either way.
         if ( changes.length ) await this.#remember({ id: foundry.utils.randomID(), multiplier, changes });
+        return changes.length > 0;
       } finally {
         if ( this.isConnected ) this.refreshState();
       }
@@ -324,7 +358,7 @@ function defineRsrDamageTray(Base) {
     /**
      * Undo what this user can (their own application, or everyone's for a GM) and allow applying again.
      */
-    async #undo() {
+    async undo() {
       for ( const { user, application } of this.undoable ) {
         await revertHpChanges(application.changes);
         await user.unsetFlag(MODULE_ID, this.#flagKey);
@@ -336,6 +370,7 @@ function defineRsrDamageTray(Base) {
      * Apply and Undo on one line: Apply while this user has applied nothing, Undo while there is something to undo.
      */
     refreshState() {
+      this.dispatchEvent(new Event("mam-tray:state"));
       if ( !this.applyButton ) return;
       let row = this.applyButton.closest(".mam-apply-row");
       if ( !row ) {
@@ -360,7 +395,7 @@ function defineRsrDamageTray(Base) {
           event.preventDefault();
           event.stopPropagation();
           undo.disabled = true;
-          this.#undo().finally(() => undo.disabled = false);
+          this.undo().finally(() => undo.disabled = false);
         });
         row.append(undo);
       }
