@@ -1,4 +1,4 @@
-import { MESSAGE_TYPE, MODULE_ID, TEMPLATES, TRAY_TAG, HARD_MAX_ATTACKS, loc } from "./constants.mjs";
+import { MESSAGE_TYPE, MODULE_ID, RSR_TRAY_TAG, TEMPLATES, TRAY_TAG, HARD_MAX_ATTACKS, loc } from "./constants.mjs";
 import { createMessageDataClass } from "./message-data.mjs";
 import { defineDamageTray } from "./damage-tray.mjs";
 import { canMultiAttack, getAttackActivities, openMultiAttack } from "./dialog.mjs";
@@ -9,6 +9,7 @@ import { enableSubmenus } from "./context-menu.mjs";
 import { findTemplate, templateLabel, templateOwner, templatesForItem } from "./templates.mjs";
 import { registerCleanup } from "./cleanup.mjs";
 import { registerItemTooltip } from "./item-tooltip.mjs";
+import { registerRsrStyling } from "./rsr-style.mjs";
 
 /* -------------------------------------------- */
 /*  Init                                        */
@@ -25,14 +26,19 @@ Hooks.once("init", () => {
   // Item links on the card: their tooltip shows the description the native card would show (concealment, chat
   // description).
   registerItemTooltip();
+  // Optional: Multi Attack styling for RSReforged's chat cards (compact; attacks as a Multi Attack row).
+  registerRsrStyling();
 
   // Chat message sub-type & its rendering.
   CONFIG.ChatMessage.dataModels[MESSAGE_TYPE] = createMessageDataClass();
   defineDamageTray();
   const TRAY_TYPES = CONFIG.ChatMessage.documentClass?.TRAY_TYPES;
-  if ( Array.isArray(TRAY_TYPES) && !TRAY_TYPES.includes(TRAY_TAG) ) TRAY_TYPES.push(TRAY_TAG);
+  // dnd5e collapses (and remembers the state of) the trays it knows.
+  if ( Array.isArray(TRAY_TYPES) ) {
+    for ( const tag of [TRAY_TAG, RSR_TRAY_TAG] ) if ( !TRAY_TYPES.includes(tag) ) TRAY_TYPES.push(tag);
+  }
 
-  foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.dialog, TEMPLATES.extras, TEMPLATES.features,
+  foundry.applications.handlebars.loadTemplates([TEMPLATES.card, TEMPLATES.rsrRow, TEMPLATES.rsrBlock, TEMPLATES.dialog, TEMPLATES.extras, TEMPLATES.features,
     TEMPLATES.templateSelect]);
 
   // Public API: game.modules.get("dnd5e-multi-attack").api

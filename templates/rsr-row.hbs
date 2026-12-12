@@ -1,0 +1,45 @@
+{{!-- An RSReforged attack as a Multi Attack row: marker | to hit | damage | crit | apply (rsr-style.mjs) --}}
+<section class="icon-row mam-row mam-rsr-row {{ state }} {{ advantage }}">
+    <span class="mam-index" {{#if tooltip}}data-tooltip="{{ tooltip }}"{{/if}}><i class="fa-solid fa-crosshairs" inert></i></span>
+
+    <div class="mam-cell mam-attack">
+        {{{ attack }}}
+        {{#if advantage}}
+        <i class="mam-adv fa-solid {{#if (eq advantage "advantage")}}fa-angles-up{{else}}fa-angles-down{{/if}}" inert></i>
+        {{/if}}
+    </div>
+
+    <div class="mam-cell mam-damage">
+        {{#if damage}}
+        <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}}" {{ disabled damage.isPrivate }}>
+            {{#if damage.critical}}
+            <span class="icons"><i class="fa-solid fa-burst" inert></i></span>
+            {{/if}}
+            <span class="result">
+                <strong class="total">{{ damage.total }}</strong>
+            </span>
+        </button>
+        {{#unless damage.isPrivate}}
+        <div class="roll-breakdown" popover>{{> "dnd5e.damage-breakdown" damage }}</div>
+        {{/unless}}
+        {{else}}
+        <span class="mam-none">{{ localize "MULTIATTACK.Card.NoDamage" }}</span>
+        {{/if}}
+    </div>
+
+    {{#if crit}}
+    <button type="button" class="icon mam-crit" data-mam-rsr="crit" aria-pressed="{{ crit.pressed }}"
+            {{#unless crit.available}}aria-disabled="true"{{/unless}}
+            data-tooltip="{{ localize (ifThen crit.pressed "MULTIATTACK.Rsr.Critical" "MULTIATTACK.Rsr.MakeCritical") }}"
+            aria-label="{{ localize (ifThen crit.pressed "MULTIATTACK.Rsr.Critical" "MULTIATTACK.Rsr.MakeCritical") }}">
+        <i class="fa-solid fa-bolt" inert></i>
+    </button>
+    {{/if}}
+
+    {{#if canApply}}
+    <button type="button" class="icon mam-apply" data-mam-rsr="apply"
+            data-tooltip="{{ localize "MULTIATTACK.Rsr.Apply" }}" aria-label="{{ localize "MULTIATTACK.Rsr.Apply" }}">
+        <i class="fa-solid fa-burst" inert></i>
+    </button>
+    {{/if}}
+</section>

@@ -2,6 +2,8 @@ export const MODULE_ID = "dnd5e-multi-attack";
 export const MESSAGE_TYPE = `${MODULE_ID}.multiattack`;
 export const TEMPLATES = {
   card: `modules/${MODULE_ID}/templates/card.hbs`,
+  rsrRow: `modules/${MODULE_ID}/templates/rsr-row.hbs`,
+  rsrBlock: `modules/${MODULE_ID}/templates/rsr-block.hbs`,
   dialog: `modules/${MODULE_ID}/templates/dialog.hbs`,
   extras: `modules/${MODULE_ID}/templates/extras.hbs`,
   features: `modules/${MODULE_ID}/templates/features.hbs`,
@@ -9,6 +11,8 @@ export const TEMPLATES = {
   rollCompact: "systems/dnd5e/templates/chat/parts/roll-compact.hbs"
 };
 export const TRAY_TAG = "multi-attack-damage-application";
+/** The tray under an RSReforged damage or healing section (rsr-style.mjs). */
+export const RSR_TRAY_TAG = "multi-attack-rsr-damage-application";
 
 /** Absolute hard cap regardless of the setting. */
 export const HARD_MAX_ATTACKS = 30;

@@ -2,7 +2,7 @@
   "id": "dnd5e-multi-attack",
   "title": "[DnD5e] Multi Attack",
   "description": "Roll several attacks at once into a single aggregated chat card with per-attack hit/miss, damage application and retroactive advantage / critical adjustments.",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "authors": [
     {
       "name": "JBryskiewicz",
@@ -27,6 +27,13 @@
         "compatibility": {
           "minimum": "6.1.0"
         }
+      }
+    ],
+    "recommends": [
+      {
+        "id": "rsreforged",
+        "type": "module",
+        "reason": "Quick rolls for everything else. With the \"Multi Attack Styling for RSReforged\" setting, its cards get compact Multi Attack styling."
       }
     ]
   },

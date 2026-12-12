@@ -1,0 +1,45 @@
+{{!-- An RSReforged damage, healing, formula or check section in Multi Attack style (rsr-style.mjs): a heading, one
+      full-width row per roll [total (breakdown dropdown) | crit], then the Multi Attack apply tray. --}}
+{{#if title}}
+<header class="mam-rsr-heading {{ kind }}" {{#if tooltip}}data-tooltip="{{ tooltip }}"{{/if}}>
+    <i class="fa-fw {{ icon }}" inert></i>
+    <span class="mam-rsr-title">{{ title }}</span>
+    {{#if subtitle}}<span class="mam-rsr-subtitle">{{ subtitle }}</span>{{/if}}
+</header>
+{{/if}}
+
+{{#each rows}}
+<section class="icon-row mam-row mam-rsr-row mam-rsr-single {{ @root.kind }} {{ state }} {{ advantage }}">
+    <div class="mam-cell mam-rsr-roll">
+        {{#if damage}}
+        <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}}">
+            {{#if damage.critical}}
+            <span class="icons"><i class="fa-solid fa-burst" inert></i></span>
+            {{/if}}
+            <span class="result">
+                <strong class="total">{{ damage.total }}</strong>
+            </span>
+        </button>
+        <div class="roll-breakdown" popover></div>
+        {{else}}
+        {{{ roll }}}
+        {{/if}}
+        {{#if advantage}}
+        <i class="mam-adv fa-solid {{#if (eq advantage "advantage")}}fa-angles-up{{else}}fa-angles-down{{/if}}" inert></i>
+        {{/if}}
+    </div>
+
+    {{#if @first}}{{#if @root.crit}}
+    <button type="button" class="icon mam-crit" data-mam-rsr="crit" aria-pressed="{{ @root.crit.pressed }}"
+            {{#unless @root.crit.available}}aria-disabled="true"{{/unless}}
+            data-tooltip="{{ localize (ifThen @root.crit.pressed "MULTIATTACK.Rsr.Critical" "MULTIATTACK.Rsr.MakeCritical") }}"
+            aria-label="{{ localize (ifThen @root.crit.pressed "MULTIATTACK.Rsr.Critical" "MULTIATTACK.Rsr.MakeCritical") }}">
+        <i class="fa-solid fa-bolt" inert></i>
+    </button>
+    {{/if}}{{/if}}
+</section>
+{{/each}}
+
+{{#if tray}}
+<multi-attack-rsr-damage-application class="dnd5e2"></multi-attack-rsr-damage-application>
+{{/if}}

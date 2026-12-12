@@ -98,23 +98,34 @@
 }
 
 /* Tray: Apply + Undo on one line. */
-multi-attack-damage-application .mam-apply-row {
+multi-attack-damage-application .mam-apply-row,
+multi-attack-rsr-damage-application .mam-apply-row {
   display: flex;
   gap: 4px;
 }
-multi-attack-damage-application .mam-apply-row > .apply-button { flex: 1; }
-multi-attack-damage-application .mam-apply-row > .apply-button:disabled { opacity: 0.5; cursor: default; }
-multi-attack-damage-application .mam-apply-row > .mam-undo {
+multi-attack-damage-application .mam-apply-row > .apply-button,
+multi-attack-rsr-damage-application .mam-apply-row > .apply-button { flex: 1; }
+multi-attack-damage-application .mam-apply-row > .apply-button:disabled,
+multi-attack-rsr-damage-application .mam-apply-row > .apply-button:disabled { opacity: 0.5; cursor: default; }
+/* Undo: the same size and lettering as dnd5e's Apply button next to it. */
+multi-attack-damage-application .mam-apply-row > .mam-undo,
+multi-attack-rsr-damage-application .mam-apply-row > .mam-undo {
+  --input-height: 20px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
   padding-inline: 8px;
   font-size: var(--font-size-11);
+  font-variant: all-small-caps;
+  font-weight: normal;
 }
+multi-attack-damage-application .mam-apply-row > .mam-undo i,
+multi-attack-rsr-damage-application .mam-apply-row > .mam-undo i { font-size: var(--font-size-9); }
 
 /* Tray multiplier buttons: the heart (healing) and the hourglass (temporary hit points), centered. */
-multi-attack-damage-application .multiplier-button > span:has(> i) {
+multi-attack-damage-application .multiplier-button > span:has(> i),
+multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -525,7 +536,8 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
 .multi-attack-dialog .mam-extra + .mam-drop-zone { margin-block-start: 4px; }
 
 /* The Apply tray when it is the card's last element: same space below it as the features tray when collapsed. */
-.message multi-attack-damage-application:last-child {
+.message multi-attack-damage-application:last-child,
+.message multi-attack-rsr-damage-application {
   display: block;
   transition: margin-block-end 250ms ease;
 }
@@ -780,3 +792,131 @@ multi-attack-damage-application .multiplier-button > span:has(> i) {
   cursor: pointer;
 }
 .message .multi-attack-card .card-header .name-stacked a.mam-item-link:hover { text-decoration: underline dotted; }
+
+/* ------------------------------------------ */
+/*  RSReforged cards (setting "Multi Attack    */
+/*  Styling for RSReforged", rsr-style.mjs)    */
+/*  RSReforged's sections become Multi Attack  */
+/*  rows; its save button is left as it is.    */
+/* ------------------------------------------ */
+
+body.mam-rsr-styling .rsr-native-combined { gap: 6px; }
+
+/* Damage, healing, formula and check blocks: a heading, full-width totals, the apply tray. */
+.message .mam-rsr-block {
+  gap: 6px;
+  padding-block: 2px;
+}
+.message .mam-rsr-block + .mam-rsr-block,
+.message .mam-rsr-rows + .mam-rsr-block {
+  border-block-start: 1px solid var(--color-border-light-2, rgba(255, 255, 255, 0.12));
+  padding-block-start: 8px;
+}
+.message .mam-rsr-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-inline: 2px;
+  line-height: 1.2;
+}
+.message .mam-rsr-heading > i {
+  align-self: center;
+  font-size: var(--font-size-11);
+  color: var(--dnd5e-color-gold);
+}
+.message .mam-rsr-heading.healing > i { color: var(--color-level-success); }
+.message .mam-rsr-heading .mam-rsr-title {
+  font-family: var(--dnd5e-font-roboto-condensed, inherit);
+  font-size: var(--font-size-12);
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.message .mam-rsr-heading .mam-rsr-subtitle {
+  flex: 1;
+  min-inline-size: 0;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message .mam-rsr-single.icon-row {
+  gap: 4px;
+  min-block-size: 30px;
+}
+.message .mam-rsr-single .mam-rsr-roll { flex: 1; }
+.message .mam-rsr-single.healing .mam-rsr-roll button.dice-roll .total { color: var(--color-level-success); }
+.message .mam-rsr-single .mam-rsr-roll button.dice-roll.mam-no-breakdown { cursor: default; }
+
+/* The breakdown dropdown: as wide as the row, just below it (above if there is no room). */
+.message .mam-rsr-single {
+  anchor-name: --mam-rsr-row;
+  anchor-scope: --mam-rsr-row;
+}
+.chat-log .message.compact .mam-rsr-single .roll-breakdown,
+.chat-popout .message.compact .mam-rsr-single .roll-breakdown {
+  position-anchor: --mam-rsr-row;
+  inset: calc(anchor(--mam-rsr-row end) + 4px) anchor(--mam-rsr-row end) auto anchor(--mam-rsr-row start);
+}
+/* RSReforged's breakdown inside it: the formula on top, then the dice; never collapsed. */
+.message .mam-rsr-single .roll-breakdown .dice-tooltip-collapser { display: block; }
+.message .mam-rsr-single .roll-breakdown .dice-tooltip .dice-formula {
+  margin: 4px 6px 2px;
+  font-size: var(--font-size-12);
+  text-align: center;
+}
+
+/* "On Save" note under the damage. */
+.message .mam-rsr-block > .rsr-supplement {
+  margin: 0;
+  padding-inline: 2px;
+  font-size: var(--font-size-11);
+  text-align: start;
+  color: var(--color-text-secondary);
+}
+.message .mam-rsr-block > .rsr-supplement > strong {
+  margin-inline-end: 4px;
+  font-family: var(--dnd5e-font-roboto-condensed, inherit);
+  text-transform: uppercase;
+  color: var(--color-text-primary);
+}
+
+/* Attack cards: RSReforged's own ATTACK and DAMAGE sections stay in the card (their controls do the work), hidden
+   behind the Multi Attack row. */
+body.mam-rsr-styling .mam-rsr-hidden { display: none !important; }
+.message .mam-rsr-row > button.mam-crit[aria-disabled="true"] { cursor: default; }
+.message .mam-rsr-row > button.mam-crit[aria-disabled="true"][aria-pressed="false"] { opacity: 0.4; }
+.message .mam-rsr-tray damage-application { margin-top: 4px; }
+
+/* Check activity buttons in RSReforged's wide save button look: one line, as the save's. */
+body.mam-rsr-styling .mam-wide-checks .rsr-wide-action > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A check card's result: dnd5e puts the target and its roll on two rows (a save card's are on one), and doesn't anchor
+   the roll's breakdown, which then opens in the top-left corner of the screen. One row, as the save's, with the
+   breakdown under it. */
+:is(.chat-log, .chat-popout) .message.compact .card-summary:has(> .icon-row:not(.save-summary) > .roll-breakdown) {
+  flex-direction: row;
+  align-items: center;
+  anchor-name: --mam-check-summary;
+  anchor-scope: --mam-check-summary;
+}
+:is(.chat-log, .chat-popout) .message.compact .card-summary:has(> .icon-row:not(.save-summary) > .roll-breakdown) > .icon-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:is(.chat-log, .chat-popout) .message.compact .card-summary:has(> .icon-row:not(.save-summary) > .roll-breakdown) > .icon-row:has(> .roll-breakdown) {
+  flex: 0 0 auto;
+}
+:is(.chat-log, .chat-popout) .message.compact .card-summary > .icon-row:not(.save-summary) > .roll-breakdown {
+  position-anchor: --mam-check-summary;
+}
+/* The summary reaches past the card's padding (dnd5e's negative margin): keep the breakdown within the card. */
+:is(.chat-log, .chat-popout) .message.compact .card-summary > .icon-row:not(.save-summary) > .roll-breakdown {
+  inset: calc(anchor(end) + 4px) calc(anchor(end) + 8px) auto calc(anchor(start) + 8px);
+}

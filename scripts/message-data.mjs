@@ -4,6 +4,7 @@ import {
   beginSpellConcentration, damageActivity, endSpellConcentration, refundDeltas, riderLimit, spendFeature
 } from "./features.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
+import { revertHpChanges } from "./hp-changes.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -567,17 +568,7 @@ export function createMessageDataClass() {
       if ( !this.#checkManage() ) return;
       const application = this.applied.find(a => a.id === id);
       if ( !application ) return;
-      for ( const change of application.changes ) {
-        const actor = await fromUuid(change.actor);
-        const hp = actor?.system.attributes?.hp;
-        if ( !hp || !actor.isOwner ) continue;
-        const update = {};
-        if ( change.tempmax ) update["system.attributes.hp.tempmax"] = (hp.tempmax ?? 0) - change.tempmax;
-        const max = Math.max(0, (hp.max ?? 0) + ((hp.tempmax ?? 0) - (change.tempmax ?? 0)));
-        if ( change.value ) update["system.attributes.hp.value"] = Math.clamp(hp.value - change.value, 0, max);
-        if ( change.temp ) update["system.attributes.hp.temp"] = Math.max(0, (hp.temp ?? 0) - change.temp);
-        if ( !foundry.utils.isEmpty(update) ) await actor.update(update);
-      }
+      await revertHpChanges(application.changes);
       const applied = (this._source.applied ?? []).filter(a => a.id !== id);
       await this.parent.update({ "system.applied": applied });
     }
