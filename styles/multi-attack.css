@@ -637,11 +637,6 @@ multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
   padding: 0;
   font-size: var(--font-size-11);
 }
-.multi-attack-dialog .mam-config .hint {
-  margin: 0;
-  font-size: var(--font-size-11);
-  color: var(--color-form-hint, var(--color-text-secondary));
-}
 .multi-attack-dialog .mam-config-list {
   margin: 0;
   padding: 0;
@@ -654,7 +649,7 @@ multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
   display: grid;
   grid-template-columns: auto 1.2em 28px minmax(0, 1fr) auto auto;
   column-gap: 6px;
-  row-gap: 1px;
+  row-gap: 4px;
   align-items: center;
   padding: 4px 6px;
   border: 1px solid var(--color-fieldset-border, var(--color-border));
@@ -919,4 +914,124 @@ body.mam-rsr-styling .mam-wide-checks .rsr-wide-action > span {
 /* The summary reaches past the card's padding (dnd5e's negative margin): keep the breakdown within the card. */
 :is(.chat-log, .chat-popout) .message.compact .card-summary > .icon-row:not(.save-summary) > .roll-breakdown {
   inset: calc(anchor(end) + 4px) calc(anchor(end) + 8px) auto calc(anchor(start) + 8px);
+}
+
+/* Features & Resources: "Cast with", "Extra damage on" (and the concentration box) on one line under the name. */
+.multi-attack-dialog .mam-feature-options {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 12px;
+  row-gap: 2px;
+}
+.multi-attack-dialog .mam-feature-options > .mam-feature-rider { flex: 0 1 auto; }
+.multi-attack-dialog .mam-feature-options > .mam-feature-conc { flex-basis: 100%; }
+/* "Cast with" always on the right, also when there is no extra damage choice. */
+.multi-attack-dialog .mam-feature-options > .mam-feature-cast-with { margin-inline-start: auto; }
+
+/* A thin line between entries (features, additional attacks), so each one's options line stays with it. */
+.multi-attack-dialog .mam-feature + .mam-feature {
+  border-block-start: 1px solid var(--color-fieldset-border, rgba(127, 127, 127, 0.35));
+  padding-block-start: 5px;
+  margin-block-start: 5px;
+}
+
+/* Attack configuration: extra damage planned per attack (one icon per damage feature). */
+.multi-attack-dialog .mam-config-riders {
+  grid-column: 5 / -1;
+  grid-row: 2;
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.multi-attack-dialog .mam-config-row.mam-config-has-riders .mam-config-meta { grid-column: 4; }
+.multi-attack-dialog button.mam-config-rider {
+  flex: 0 0 22px;
+  inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 0;
+  padding: 1px;
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.5));
+  border-radius: 3px;
+  background: none;
+}
+.multi-attack-dialog button.mam-config-rider img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border: none;
+  border-radius: 2px;
+  object-fit: cover;
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.multi-attack-dialog button.mam-config-rider:hover:not([aria-disabled="true"]) img { opacity: 0.8; }
+.multi-attack-dialog button.mam-config-rider[aria-pressed="true"] {
+  border-color: var(--dnd5e-color-gold, var(--color-border-highlight));
+  box-shadow: 0 0 3px var(--dnd5e-color-gold, var(--color-border-highlight));
+}
+.multi-attack-dialog button.mam-config-rider[aria-pressed="true"] img { filter: none; opacity: 1; }
+.multi-attack-dialog button.mam-config-rider[aria-disabled="true"] { cursor: not-allowed; opacity: 0.5; }
+
+/* Below the attacks: each damage feature, how many attacks it is planned for, and "next hit". */
+.multi-attack-dialog .mam-config-extra[hidden] { display: none; }
+.multi-attack-dialog .mam-config-extra h5 {
+  margin: 4px 0 2px;
+  border: none;
+  font-size: var(--font-size-12);
+  font-weight: bold;
+}
+.multi-attack-dialog .mam-config-features {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.multi-attack-dialog .mam-config-feature {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-12);
+}
+.multi-attack-dialog .mam-config-feature > img {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  border: none;
+  border-radius: 3px;
+}
+.multi-attack-dialog .mam-config-feature-name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multi-attack-dialog .mam-config-feature-count {
+  flex: none;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary, inherit);
+}
+.multi-attack-dialog button.mam-config-move {
+  flex: none;
+  inline-size: auto;
+  block-size: 20px;
+  min-block-size: 0;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-11);
+  line-height: 1;
+  opacity: 0.6;
+}
+.multi-attack-dialog button.mam-config-move[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--dnd5e-color-gold, var(--color-border-highlight));
+  color: var(--dnd5e-color-gold, inherit);
 }

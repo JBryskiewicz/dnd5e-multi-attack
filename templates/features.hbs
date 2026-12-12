@@ -33,36 +33,41 @@
                 <i class="fa-solid fa-xmark" inert></i>
             </button>
         </div>
-        {{#if casts}}
-        <div class="mam-feature-rider">
-            <span>{{ localize "MULTIATTACK.Features.Cast.Label" }}</span>
-            <select class="mam-rider-mode" data-feature-cast="{{ index }}"
-                    aria-label="{{ localize "MULTIATTACK.Features.Cast.Label" }}">
-                {{#each casts}}
-                <option value="{{ value }}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{ label }}</option>
-                {{/each}}
-            </select>
-        </div>
-        {{/if}}
-        {{#if showConcentration}}
-        <div class="mam-feature-rider mam-feature-conc">
-            <label>
-                <span>{{ localize "MULTIATTACK.Features.StartConcentration" }}</span>
-                <input type="checkbox" data-feature-conc="{{ index }}" {{ checked startConcentration }}>
-            </label>
-        </div>
-        {{/if}}
-        {{#if riderModes}}
-        <div class="mam-feature-rider">
-            <span data-tooltip="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
-                {{ localize "MULTIATTACK.Features.Rider.Label" }}
-            </span>
-            <select class="mam-rider-mode" data-rider-mode="{{ index }}"
-                    aria-label="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
-                {{#each riderModes}}
-                <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
-                {{/each}}
-            </select>
+        {{#if hasOptions}}
+        {{!-- Extra damage on the left, cast with on the right, concentration below --}}
+        <div class="mam-feature-options">
+            {{#if riderModes}}
+            <div class="mam-feature-rider">
+                <span data-tooltip="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
+                    {{ localize "MULTIATTACK.Features.Rider.Label" }}
+                </span>
+                <select class="mam-rider-mode" data-rider-mode="{{ index }}"
+                        aria-label="{{ localize "MULTIATTACK.Features.Rider.Hint" }}">
+                    {{#each riderModes}}
+                    <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+                    {{/each}}
+                </select>
+            </div>
+            {{/if}}
+            {{#if casts}}
+            <div class="mam-feature-rider mam-feature-cast-with">
+                <span>{{ localize "MULTIATTACK.Features.Cast.Label" }}</span>
+                <select class="mam-rider-mode" data-feature-cast="{{ index }}"
+                        aria-label="{{ localize "MULTIATTACK.Features.Cast.Label" }}">
+                    {{#each casts}}
+                    <option value="{{ value }}" {{#if selected}}selected{{/if}} {{#if disabled}}disabled{{/if}}>{{ label }}</option>
+                    {{/each}}
+                </select>
+            </div>
+            {{/if}}
+            {{#if showConcentration}}
+            <div class="mam-feature-rider mam-feature-conc">
+                <label>
+                    <span>{{ localize "MULTIATTACK.Features.StartConcentration" }}</span>
+                    <input type="checkbox" data-feature-conc="{{ index }}" {{ checked startConcentration }}>
+                </label>
+            </div>
+            {{/if}}
         </div>
         {{/if}}
     </div>

@@ -4,7 +4,7 @@ import { featuresContext, wireFeatures } from "./features.mjs";
 import { attachExtra, extrasContext, wireExtras } from "./extras.mjs";
 import { templateExtras, templateFeatures, templateSelectContext, warnMissing, wireTemplates } from "./templates.mjs";
 import { spellCount, spellRule } from "./spell-rules.mjs";
-import { applyTemplate, hasModes, reconcile, wireConfig } from "./attack-config.mjs";
+import { applyTemplate, hasModes, reconcile, syncRiders, wireConfig } from "./attack-config.mjs";
 
 /**
  * Activities Multi Attack can roll: attack activities, plus the damage activity of spells that hit several times
@@ -263,6 +263,7 @@ function dialogClasses() {
         applyTemplate(cfg, template, sources.map(s => ({ ...s, tpl: s.entry ? (position(s.entry) + 1 || -1) : 0 })));
       }
       else reconcile(cfg, sources);
+      syncRiders(cfg, this.options.multiAttackFeatures?.list ?? []);
       // A target chosen for one attack of an additional weapon lasts until that weapon's own target is changed.
       for ( const slot of cfg.seq ) {
         if ( slot.target === undefined ) continue;
@@ -333,6 +334,7 @@ function dialogClasses() {
       return {
         order: order.some((v, i) => v !== natural[i]) ? order : [],
         modes: cfg.seq.map(slot => slot.adv),
+        riders: cfg.seq.map(slot => (slot.riders ?? []).map(uuid => uuid.split(".").pop())),
         keepModes: !!cfg.keepModes,
         item: templates.item.id,
         activity: templates.activity.id,
@@ -344,7 +346,7 @@ function dialogClasses() {
         }),
         features: (this.options.multiAttackFeatures?.list ?? []).map(f => ({
           id: f.uuid.split(".").pop(), activity: f.activity ?? null, uses: f.limited ? f.uses : 0,
-          riderMode: f.riderMode ?? null
+          riderMode: f.riderMode ?? null, moveOnMiss: f.moveOnMiss !== false
         }))
       };
     }
@@ -376,7 +378,7 @@ function dialogClasses() {
       templates.loaded = template.id;
       // Its order and roll modes are applied once the form shows its numbers.
       const cfg = this.options.multiAttackConfig;
-      if ( cfg ) Object.assign(cfg, { seq: [], custom: false, pending: template, loading: true });
+      if ( cfg ) Object.assign(cfg, { seq: [], custom: false, ridersCustom: false, pending: template, loading: true });
       this.render({ parts: ["multiAttack", "multiAttackExtras", "multiAttackFeatures", "multiAttackTemplate"] });
     }
 
@@ -647,6 +649,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   const perAttack = plan.some(slot => slot.adv);
   const isMain = slot => slot.key.startsWith("main");
   const modesOf = slots => (perAttack ? slots.map(slot => slot.adv) : undefined);
+  const ridersOf = slots => slots.map(slot => slot.riders ?? []);
 
   const assignments = plan.length
     ? plan.filter(isMain).map(slot => (slot.key === "main" ? (targets.length ? 0 : null) : Number(slot.key.slice(5))))
@@ -664,7 +667,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
     extraIndex.set(key, extras.length);
     extras.push({
       uuid: e.uuid, activity: e.activity, count: plan.length ? slots.length : e.count, mode: e.mode, slot: e.slot,
-      scaling: e.scaling, limited: e.limited, advantageModes: modesOf(slots),
+      scaling: e.scaling, limited: e.limited, advantageModes: modesOf(slots), riderPlans: ridersOf(slots),
       target: targets.length ? Math.min(e.target ?? 0, targets.length - 1) : null,
       rowTargets: slots.map(slot => slot.target ?? null)
     });
@@ -675,6 +678,7 @@ export async function openMultiAttack(subject, { config={}, configure=true }={})
   return performMultiAttack(rollActivity, {
     assignments, targets, origin, scaling, firstRoll, extras, max, order,
     advantageModes: modesOf(plan.filter(isMain)),
+    riderPlans: ridersOf(plan.filter(isMain)),
     ability, ammunition, attackMode, mastery, advantageMode,
     situational: rolled.situational,
     rollMode: rolled.rollMode,

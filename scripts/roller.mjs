@@ -1,6 +1,7 @@
 import { MESSAGE_TYPE, MODULE_ID, loc, setting } from "./constants.mjs";
 import { showDice, withoutAutoAnimations } from "./roll-utils.mjs";
 import { describeFeature, refundDeltas, setCast, spendFeature, spendFeatures } from "./features.mjs";
+import { resolvePlannedRiders, rollRiderDamage } from "./riders.mjs";
 
 /**
  * @typedef MultiAttackConfig
@@ -12,6 +13,8 @@ import { describeFeature, refundDeltas, setCast, spendFeature, spendFeatures } f
  * @property {number} [advantageMode]       CONFIG.Dice.D20Roll.ADV_MODE value forced on every attack. When omitted,
  *                                          the actor's advantage / disadvantage flags decide, as natively.
  * @property {number[]} [advantageModes]    Roll mode per attack of the main item (overrides `advantageMode`).
+ * @property {string[][]} [riderPlans]      Per attack of the main item: uuids of the attached features whose extra
+ *                                          damage is planned for it (attack configuration).
  * @property {(number|null)[]} [order]      Order of the rows on the card: per attack, null for the main item or the
  *                                          index of an additional attack in `extras`.
  * @property {string} [situational]         Situational bonus added to every attack roll.
@@ -45,6 +48,7 @@ async function normalizeFeatures(actor, features=[]) {
     if ( feature.castOptions && data.slot ) setCast(feature, data.slot);
     if ( feature.limited && (data.uses !== undefined) ) feature.uses = Math.max(1, Number(data.uses) || 1);
     if ( feature.riderMode && ["uses", "every"].includes(data.riderMode) ) feature.riderMode = data.riderMode;
+    if ( data.moveOnMiss !== undefined ) feature.moveOnMiss = !!data.moveOnMiss;
     list.push(feature);
   }
   return list;
@@ -77,6 +81,7 @@ export function resolveUsage(activity, usage) {
  * @property {boolean} [limited]  Other items: each attack spends a use or charge.
  * @property {number|null} [target]  Index of the target.
  * @property {number[]} [advantageModes]  Roll mode per attack (overrides the main item's).
+ * @property {string[][]} [riderPlans]    Per attack: uuids of the features whose extra damage is planned for it.
  * @property {(number|null)[]} [rowTargets]  Target per attack, where it is not `target`.
  */
 
@@ -171,6 +176,7 @@ export async function performMultiAttack(activity, config) {
     });
     const extraSummary = await rollRows(extraRoll, extraTargets, {
       advantageMode: config.advantageMode, advantageModes: extra.advantageModes, situational: config.situational,
+      riderPlans: extra.riderPlans,
       attackMode: extra.mode || undefined, targets, rolls, rows, source: index
     });
     // Its own damage application rules (Elemental Adept for fire spells...), not the main item's.
@@ -226,6 +232,17 @@ export async function performMultiAttack(activity, config) {
 
   // Attached features: spend their uses now that the attacks were rolled.
   const features = await spendFeatures(actor, await normalizeFeatures(actor, config.features));
+
+  // Extra damage planned per attack: added to the attacks that hit, kept aside on the others.
+  const featureIndex = new Map(features.map((f, i) => [f.uuid, i]));
+  for ( const row of rows ) {
+    row.plan = (row.plan ?? []).map(uuid => featureIndex.get(uuid))
+      .filter(f => Number.isInteger(f) && features[f].riderMode);
+  }
+  if ( rows.some(row => row.plan.length) ) {
+    resolvePlannedRiders(rows, { rolls, targets, features });
+    await rollRiderDamage(rows, rolls, features);
+  }
 
   // Damage application options (resistance bypasses etc.) from the activity's damage configuration.
   let applicationOptions;
@@ -357,7 +374,10 @@ async function rollRows(rollActivity, assignments, config) {
       critical: null,
       hit: null,
       target: Number.isInteger(target) ? target : null,
-      source
+      source,
+      riders: [],
+      // Feature uuids for now: indices into the card's features once they are spent.
+      plan: Array.from(config.riderPlans?.[index] ?? [])
     });
   }
   return summary;

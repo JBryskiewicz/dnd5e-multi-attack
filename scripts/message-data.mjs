@@ -5,6 +5,7 @@ import {
 } from "./features.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
 import { revertHpChanges } from "./hp-changes.mjs";
+import { dropPlan, resolvePlannedRiders, rollRiderDamage } from "./riders.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -28,6 +29,7 @@ export function createMessageDataClass() {
    * @property {boolean} voided         The attack was taken back (e.g. its feature was refunded): no hit, no damage.
    * @property {number|null} source     Index into `sources` (an additional weapon or spell), null for the card's item.
    * @property {MultiAttackRider[]} riders  Extra damage from attached features added to this attack.
+   * @property {number[]} plan          Features whose extra damage was planned for this attack (attack configuration).
    */
 
   /**
@@ -35,6 +37,8 @@ export function createMessageDataClass() {
    * @property {number} feature         Index into `features`.
    * @property {number[]} damage        Indices of the normal damage rolls.
    * @property {number[]} critDamage    Indices of the critical damage rolls.
+   * @property {boolean} auto           Added by the plan (riders.mjs), not on the card.
+   * @property {boolean} off            Planned, but set aside while the attack misses (its dice are kept).
    */
 
   class MultiAttackMessageData extends RollMessageData {
@@ -72,8 +76,11 @@ export function createMessageDataClass() {
           riders: new ArrayField(new SchemaField({
             feature: new NumberField({ integer: true, min: 0, nullable: false, required: true }),
             damage: indices(),
-            critDamage: indices()
-          }))
+            critDamage: indices(),
+            auto: new BooleanField(),
+            off: new BooleanField()
+          })),
+          plan: indices()
         })),
         sources: new ArrayField(new SchemaField({
           item: new StringField({ blank: false, required: true }),
@@ -103,6 +110,8 @@ export function createMessageDataClass() {
           deltas: new ObjectField(),
           refunded: new BooleanField(),
           riderMode: new StringField({ choices: ["once", "uses", "every"], blank: false, initial: null, nullable: true }),
+          // Planned extra damage whose attack misses goes to the next attack that hits.
+          moveOnMiss: new BooleanField(),
           slot: new StringField({ blank: false, initial: null, nullable: true }),
           scaling: new NumberField({ integer: true, min: 0, initial: 0 }),
           startConcentration: new BooleanField(),
@@ -267,7 +276,7 @@ export function createMessageDataClass() {
      * @returns {MultiAttackRider[]}
      */
     getActiveRiders(row) {
-      return (row.riders ?? []).filter(r => this.features[r.feature] && !this.features[r.feature].refunded);
+      return (row.riders ?? []).filter(r => !r.off && this.features[r.feature] && !this.features[r.feature].refunded);
     }
 
     /**
@@ -276,7 +285,17 @@ export function createMessageDataClass() {
      * @returns {number}
      */
     getRiderCount(feature) {
-      return this.rows.filter(row => row.riders?.some(r => r.feature === feature)).length;
+      return this.rows.filter(row => this.hasRider(row, feature)).length;
+    }
+
+    /**
+     * Is a feature's extra damage in effect on a row (planned damage set aside while it misses is not)?
+     * @param {MultiAttackRow} row
+     * @param {number} feature
+     * @returns {boolean}
+     */
+    hasRider(row, feature) {
+      return !!row?.riders?.some(r => (r.feature === feature) && !r.off);
     }
 
     /**
@@ -597,6 +616,11 @@ export function createMessageDataClass() {
         const rows = foundry.utils.deepClone(this._source.rows);
         const initialCount = rolls.length;
         const newDice = (await fn(rows, rolls)) ?? [];
+        // Planned extra damage follows the hits; rows whose damage was applied stay as they are.
+        resolvePlannedRiders(rows, {
+          rolls, targets: this.targets, features: this._source.features ?? [],
+          frozen: i => !!this.getRowApplication(i)
+        });
         await this.#ensureDamage(rows, rolls);
         const { whisper, blind } = this.parent;
         if ( newDice.length && (game.settings.get(MODULE_ID, "diceSoNice") !== "none") ) {
@@ -622,44 +646,9 @@ export function createMessageDataClass() {
      */
     async #ensureDamage(rows, rolls) {
       const activities = new Map();
-      const riderActivities = new Map();
+      await rollRiderDamage(rows, rolls, this._source.features ?? []);
       for ( const row of rows ) {
-        // Riders: roll the version needed (normal / critical), keeping the dice already rolled for the other one.
         const crit = this.isRowCritical(row, rolls);
-        for ( const rider of row.riders ?? [] ) {
-          const key = crit ? "critDamage" : "damage";
-          const other = crit ? "damage" : "critDamage";
-          if ( rider[key]?.length ) continue;
-          if ( !riderActivities.has(rider.feature) ) {
-            const feature = this.features[rider.feature];
-            let item = feature ? await fromUuid(feature.uuid) : null;
-            // Upcast spells (Divine Smite with a level 2 slot): roll the damage of the scaled spell.
-            if ( item && feature.scaling ) item = item.scaledClone(feature.scaling);
-            riderActivities.set(rider.feature, damageActivity(item));
-          }
-          const riderActivity = riderActivities.get(rider.feature);
-          if ( !riderActivity ) {
-            ui.notifications.warn(loc("MULTIATTACK.Features.Missing", { name: this.features[rider.feature]?.name ?? "" }));
-            continue;
-          }
-          const created = await withoutAutoAnimations(riderActivity, () => riderActivity.rollDamage({
-            isCritical: crit
-          }, { configure: false }, { create: false }));
-          if ( !created?.length ) continue;
-          const previous = (rider[other] ?? []).map(i => rolls[i]);
-          // Riders with a choice of types (Sneak Attack: "same as the weapon") would get the first one (acid) without
-          // the dialog: use the type of the attack's own damage, or the one chosen before for the other version.
-          const weaponType = rolls[row.damage?.[0] ?? row.critDamage?.[0]]?.options.type;
-          created.forEach((roll, i) => {
-            preserveDice(previous[i], roll);
-            const types = Array.from(roll.options.types ?? []);
-            if ( types.length < 2 ) return;
-            const wanted = previous[i]?.options.type ?? weaponType;
-            if ( wanted && types.includes(wanted) ) roll.options.type = wanted;
-          });
-          rider[key] = created.map(roll => rolls.push(roll) - 1);
-        }
-
         const key = crit ? "critDamage" : "damage";
         const other = crit ? "damage" : "critDamage";
         if ( row[key]?.length || !row[other]?.length ) continue;
@@ -781,15 +770,19 @@ export function createMessageDataClass() {
      */
     async addRider(index, feature) {
       const row = this.rows[index];
-      if ( !row || !this.features[feature] || row.riders?.some(r => r.feature === feature) ) return;
+      if ( !row || !this.features[feature] || this.hasRider(row, feature) ) return;
       if ( row.voided || this.getRowApplication(index) || !this.evaluateRow(row).hit ) return;
       if ( this.getRiderCount(feature) >= this.getRiderLimit(feature) ) {
         ui.notifications.warn(loc("MULTIATTACK.Warning.RiderLimit", { name: this.features[feature].name }));
         return;
       }
       return this.modify(async rows => {
-        rows[index].riders ??= [];
-        rows[index].riders.push({ feature, damage: [], critDamage: [] });
+        // Chosen on the card: the feature's plan no longer applies. Damage it set aside here keeps its dice.
+        const parked = rows[index].riders?.find(r => (r.feature === feature) && r.off);
+        if ( parked ) parked.off = false;
+        dropPlan(rows, feature);
+        if ( parked ) parked.auto = false;
+        else (rows[index].riders ??= []).push({ feature, damage: [], critDamage: [] });
       });
     }
 
@@ -801,6 +794,7 @@ export function createMessageDataClass() {
     async removeRider(index, feature) {
       if ( this.getRowApplication(index) ) return;
       return this.modify(async rows => {
+        dropPlan(rows, feature);
         if ( rows[index] ) rows[index].riders = (rows[index].riders ?? []).filter(r => r.feature !== feature);
       });
     }
@@ -1112,10 +1106,15 @@ export function createMessageDataClass() {
           else lines.push(loc("MULTIATTACK.Card.Info.CastLevel", { level: spellLevel + (feature.scaling ?? 0) }));
           if ( feature.startConcentration && !feature.refunded ) lines.push(loc("MULTIATTACK.Card.Info.Concentration"));
         }
-        const attacks = this.rows.map((row, i) => (row.riders ?? []).some(r => r.feature === index) ? i + 1 : null)
-          .filter(n => n !== null);
+        const attacks = this.rows.map((row, i) => (this.hasRider(row, index) ? i + 1 : null)).filter(n => n !== null);
         if ( attacks.length ) lines.push(loc("MULTIATTACK.Card.Info.Attacks", {
           attacks: attacks.map(n => `#${n}`).join(", ")
+        }));
+        // Planned for attacks that miss: added when they are marked as hits.
+        const waiting = this.rows.map((row, i) => ((row.plan?.includes(index) && !this.hasRider(row, index)) ? i + 1 : null))
+          .filter(n => n !== null);
+        if ( waiting.length ) lines.push(loc("MULTIATTACK.Card.Info.Planned", {
+          attacks: waiting.map(n => `#${n}`).join(", ")
         }));
         return {
           ...feature,
@@ -1267,7 +1266,7 @@ export function createMessageDataClass() {
       });
 
       // Extra damage from attached features (Sneak Attack, Divine Smite...): one entry, or a submenu for several.
-      const hasRider = (t, f) => !!rowAt(t)?.riders?.some(r => r.feature === f);
+      const hasRider = (t, f) => sys().hasRider(rowAt(t), f);
       const riderEditable = t => editable() && active(t) && !applicationOf(t);
       const canAddRider = (t, f) => riderEditable(t) && isHit(t) && !sys().features[f]?.refunded;
       const limitReached = f => sys().getRiderCount(f) >= sys().getRiderLimit(f);

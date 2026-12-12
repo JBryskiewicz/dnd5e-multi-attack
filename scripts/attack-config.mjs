@@ -1,4 +1,5 @@
 import { loc } from "./constants.mjs";
+import { riderLimit } from "./features.mjs";
 
 /**
  * Attack configuration: a drawer on the right of the Multi Attack dialog with one row per attack.
@@ -10,6 +11,9 @@ import { loc } from "./constants.mjs";
  * @property {number} adv   1 advantage, -1 disadvantage, 0 normal.
  * @property {number} [target]      Additional attacks: this attack's own target, when it is not the entry's.
  * @property {number} [targetBase]  The entry's target when that was chosen (changing the entry drops the choice).
+ * @property {string[]} [riders]    Uuids of the attached features whose extra damage is planned for this attack.
+ * @property {string[]} [riderIds]  From a template: item ids of those features (turned into `riders` by syncRiders).
+ * @property {boolean} [init]       The default extra damage was given to this attack.
  *
  * @typedef AttackSource
  * @property {string} key
@@ -29,6 +33,8 @@ import { loc } from "./constants.mjs";
  * @property {boolean} single     The dialog shows a single Roll button (some attack has its own roll mode).
  * @property {object|null} pending  Template whose order and roll modes are applied on the next read.
  * @property {boolean} [loading]  A template is being loaded: the form is not up to date yet.
+ * @property {Object<string, string>} [riderModes]  Rider mode of each damage feature when the defaults were given.
+ * @property {boolean} [ridersCustom]  Extra damage was chosen by hand.
  */
 
 const DRAWER_WIDTH = 320;
@@ -96,7 +102,7 @@ export function hasModes(cfg) {
  * @returns {boolean}
  */
 function isCustomised(cfg) {
-  return cfg.custom || cfg.seq.some(slot => slot.adv || (slot.target !== undefined));
+  return cfg.custom || cfg.ridersCustom || cfg.seq.some(slot => slot.adv || (slot.target !== undefined));
 }
 
 /**
@@ -112,6 +118,7 @@ export function applyTemplate(cfg, template, sources) {
   ];
   const order = template.order?.length ? template.order : natural;
   const modes = template.keepModes ? (template.modes ?? []) : [];
+  const riders = template.keepModes ? template.riders : null;
   const queues = new Map();
   for ( const source of sources ) {
     if ( !queues.has(source.tpl) ) queues.set(source.tpl, []);
@@ -120,11 +127,143 @@ export function applyTemplate(cfg, template, sources) {
   cfg.seq = [];
   order.forEach((index, i) => {
     const key = queues.get(index)?.shift();
-    if ( key ) cfg.seq.push({ key, adv: Math.sign(Number(modes[i]) || 0) });
+    if ( !key ) return;
+    const slot = { key, adv: Math.sign(Number(modes[i]) || 0) };
+    if ( riders ) slot.riderIds = Array.from(riders[i] ?? []);
+    cfg.seq.push(slot);
   });
   cfg.custom = !!template.order?.length;
   cfg.keepModes = !!template.keepModes;
   reconcile(cfg, sources);
+}
+
+/* -------------------------------------------- */
+/*  Extra damage                                */
+/* -------------------------------------------- */
+
+/**
+ * Attached features that add damage (Sneak Attack, Hunter's Mark...).
+ * @param {object[]} features
+ * @returns {object[]}
+ */
+function damageFeatures(features) {
+  return (features ?? []).filter(f => f.riderMode);
+}
+
+/**
+ * Bring the extra damage planned per attack in line with the attached features: removed features go, a feature
+ * attached (or switched) to "All attacks" is planned for every attack, one switched to "Per use" for none, and no
+ * feature is planned for more attacks than it may be added to.
+ * @param {AttackConfigState} cfg
+ * @param {object[]} features  The dialog's attached features.
+ */
+export function syncRiders(cfg, features) {
+  const damage = damageFeatures(features);
+  const uuids = new Set(damage.map(f => f.uuid));
+  const known = cfg.riderModes ??= {};
+  // A template's choices replace the defaults.
+  if ( cfg.seq.some(slot => slot.riderIds) ) {
+    for ( const slot of cfg.seq ) {
+      const ids = slot.riderIds ?? [];
+      slot.riders = damage.filter(f => ids.includes(f.uuid.split(".").pop())).map(f => f.uuid);
+      slot.init = true;
+      delete slot.riderIds;
+    }
+    for ( const f of damage ) known[f.uuid] = f.riderMode;
+  }
+  for ( const uuid of Object.keys(known) ) if ( !uuids.has(uuid) ) delete known[uuid];
+  for ( const slot of cfg.seq ) slot.riders = (slot.riders ?? []).filter(uuid => uuids.has(uuid));
+  for ( const f of damage ) {
+    const changed = known[f.uuid] !== f.riderMode;
+    known[f.uuid] = f.riderMode;
+    const every = f.riderMode === "every";
+    for ( const slot of cfg.seq ) {
+      const has = slot.riders.includes(f.uuid);
+      if ( (changed || !slot.init) && every && !has ) slot.riders.push(f.uuid);
+      else if ( changed && !every && has ) slot.riders = slot.riders.filter(u => u !== f.uuid);
+    }
+    let room = riderLimit(f);
+    for ( const slot of cfg.seq ) {
+      if ( !slot.riders.includes(f.uuid) ) continue;
+      if ( room > 0 ) room--;
+      else slot.riders = slot.riders.filter(u => u !== f.uuid);
+    }
+  }
+  for ( const slot of cfg.seq ) slot.init = true;
+}
+
+/**
+ * The extra damage buttons of a row: one per damage feature, pressed when planned for this attack.
+ * @param {AttackSlot} slot
+ * @param {object[]} features  Damage features.
+ * @param {Map<string, number>} counts  Attacks each feature is planned for.
+ * @returns {HTMLDivElement|null}
+ */
+function buildRiders(slot, features, counts) {
+  if ( !features.length ) return null;
+  const line = document.createElement("div");
+  line.className = "mam-config-riders";
+  for ( const f of features ) {
+    const pressed = slot.riders?.includes(f.uuid) ?? false;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mam-config-rider";
+    button.dataset.configRider = f.uuid;
+    button.setAttribute("aria-pressed", String(pressed));
+    // Not `disabled`: disabled buttons get no pointer events, so their tooltip would never show.
+    const full = !pressed && ((counts.get(f.uuid) ?? 0) >= riderLimit(f));
+    if ( full ) button.setAttribute("aria-disabled", "true");
+    const label = loc("MULTIATTACK.Config.Rider", { name: f.name });
+    button.setAttribute("aria-label", label);
+    button.dataset.tooltip = full ? loc("MULTIATTACK.Config.RiderFull") : label;
+    const img = document.createElement("img");
+    img.src = f.img;
+    img.alt = "";
+    img.draggable = false;
+    button.append(img);
+    line.append(button);
+  }
+  return line;
+}
+
+/**
+ * The extra damage summary below the attacks: per damage feature, on how many attacks it is planned and whether it
+ * goes to the next hit when its attack misses.
+ * @param {object[]} features  Damage features.
+ * @param {Map<string, number>} counts
+ * @returns {HTMLElement[]}
+ */
+function buildRiderSummary(features, counts) {
+  return features.map(f => {
+    const li = document.createElement("li");
+    li.className = "mam-config-feature";
+    li.dataset.featureUuid = f.uuid;
+    const img = document.createElement("img");
+    img.src = f.img;
+    img.alt = "";
+    const name = document.createElement("span");
+    name.className = "mam-config-feature-name";
+    name.textContent = f.name;
+    const limit = riderLimit(f);
+    const count = document.createElement("span");
+    count.className = "mam-config-feature-count";
+    count.textContent = Number.isFinite(limit) ? `${counts.get(f.uuid) ?? 0}/${limit}`
+      : loc("MULTIATTACK.Config.RiderCount", { n: counts.get(f.uuid) ?? 0 });
+    li.append(img, name, count);
+    // Damage on every attack has nowhere to move.
+    if ( f.riderMode !== "every" ) {
+      const move = document.createElement("button");
+      move.type = "button";
+      move.className = "mam-config-move";
+      move.dataset.configMove = f.uuid;
+      move.setAttribute("aria-pressed", String(f.moveOnMiss !== false));
+      move.setAttribute("aria-label", loc("MULTIATTACK.Config.MoveOnMiss"));
+      move.dataset.tooltip = loc("MULTIATTACK.Config.MoveOnMissHint");
+      move.innerHTML = `<i class="fa-solid fa-share" inert></i><span>${loc("MULTIATTACK.Config.MoveOnMiss")}</span>`;
+      li.append(move);
+    }
+    return li;
+  });
 }
 
 /* -------------------------------------------- */
@@ -139,9 +278,11 @@ let dragged = null;
  * @param {number} index
  * @param {AttackSource|undefined} source
  * @param {TargetDescriptor5e[]} targets  Targets to choose from (several targets only).
+ * @param {object[]} features  Damage features.
+ * @param {Map<string, number>} counts  Attacks each of them is planned for.
  * @returns {HTMLLIElement}
  */
-function buildRow(slot, index, source, targets) {
+function buildRow(slot, index, source, targets, features, counts) {
   const li = document.createElement("li");
   li.className = "mam-config-row";
   li.draggable = true;
@@ -210,7 +351,11 @@ function buildRow(slot, index, source, targets) {
     toggle(1, "fa-angles-up", "MULTIATTACK.Context.Advantage"),
     toggle(-1, "fa-angles-down", "MULTIATTACK.Context.Disadvantage"));
   if ( meta.childElementCount ) li.append(meta);
-  else li.classList.add("mam-config-plain");
+  const riders = buildRiders(slot, features, counts);
+  if ( riders ) li.append(riders);
+  if ( !meta.childElementCount && !riders ) li.classList.add("mam-config-plain");
+  // Extra damage sits under the roll mode buttons: the attack mode and target keep the rest of the line.
+  if ( riders ) li.classList.add("mam-config-has-riders");
   return li;
 }
 
@@ -239,12 +384,37 @@ function ensureDrawer(app) {
         <i class="fa-solid fa-rotate-left" inert></i>
       </button>
     </header>
-    <p class="hint">${loc("MULTIATTACK.Config.Hint")}</p>
-    <ol class="mam-config-list"></ol>`;
+    <ol class="mam-config-list"></ol>
+    <section class="mam-config-extra" hidden>
+      <h5>${loc("MULTIATTACK.Config.ExtraDamage")}</h5>
+      <ul class="mam-config-features"></ul>
+    </section>`;
   root.append(drawer);
   const cfg = () => app.options.multiAttackConfig;
 
+  const features = () => app.options.multiAttackFeatures?.list ?? [];
   drawer.addEventListener("click", event => {
+    const rider = event.target.closest("button[data-config-rider]");
+    if ( rider ) {
+      event.preventDefault();
+      if ( rider.getAttribute("aria-disabled") === "true" ) return;
+      const slot = cfg().seq[Number(rider.closest("[data-index]").dataset.index)];
+      const uuid = rider.dataset.configRider;
+      if ( slot ) {
+        slot.riders ??= [];
+        if ( slot.riders.includes(uuid) ) slot.riders = slot.riders.filter(u => u !== uuid);
+        else slot.riders.push(uuid);
+        cfg().ridersCustom = true;
+      }
+      return refreshConfig(app);
+    }
+    const move = event.target.closest("button[data-config-move]");
+    if ( move ) {
+      event.preventDefault();
+      const feature = features().find(f => f.uuid === move.dataset.configMove);
+      if ( feature ) feature.moveOnMiss = feature.moveOnMiss === false;
+      return refreshConfig(app);
+    }
     const mode = event.target.closest("button[data-config-adv]");
     if ( mode ) {
       event.preventDefault();
@@ -261,8 +431,12 @@ function ensureDrawer(app) {
     if ( event.target.closest('[data-config-action="reset"]') ) {
       event.preventDefault();
       cfg().custom = false;
+      // Extra damage back to the defaults (every attack for "All attacks" features), given on the next read.
+      cfg().ridersCustom = false;
+      cfg().riderModes = {};
       for ( const slot of cfg().seq ) {
         slot.adv = 0;
+        slot.riders = [];
         delete slot.target;
       }
       refreshConfig(app);
@@ -363,9 +537,13 @@ export function refreshConfig(app) {
 
   if ( cfg.open ) {
     const byKey = new Map(sources.map(s => [s.key, s]));
-    drawer.querySelector(".mam-config-list").replaceChildren(
-      ...cfg.seq.map((slot, index) => buildRow(slot, index, byKey.get(slot.key), app.options.multiAttack?.targets ?? []))
-    );
+    const features = damageFeatures(app.options.multiAttackFeatures?.list);
+    const counts = new Map(features.map(f => [f.uuid, cfg.seq.filter(slot => slot.riders?.includes(f.uuid)).length]));
+    drawer.querySelector(".mam-config-list").replaceChildren(...cfg.seq.map((slot, index) => buildRow(
+      slot, index, byKey.get(slot.key), app.options.multiAttack?.targets ?? [], features, counts
+    )));
+    drawer.querySelector(".mam-config-extra").hidden = !features.length;
+    drawer.querySelector(".mam-config-features").replaceChildren(...buildRiderSummary(features, counts));
     drawer.querySelector(".mam-config-reset").disabled = !isCustomised(cfg);
     // Saving roll modes with a template: only for those who may save templates.
     const keep = drawer.querySelector(".mam-config-keep");

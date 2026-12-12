@@ -15,6 +15,7 @@ import { HARD_MAX_ATTACKS, loc } from "./constants.mjs";
  * @property {boolean} limited         Does the feature have something to spend?
  * @property {number|null} available   Uses that can be spent right now (null: unknown / unlimited).
  * @property {RiderMode|null} riderMode  How many attacks its extra damage may be added to (null: no damage).
+ * @property {boolean} [moveOnMiss]    Damage planned for an attack that misses goes to the next attack that hits.
  * @property {string} [slot]           Spells only: how it is paid for. "none" (already active / no cost), "free"
  *                                     (free casting: the item's own uses) or a spell slot key ("spell2", "pact").
  * @property {number} [scaling]        Spells only: levels above the spell's level (upcasting), for its damage.
@@ -116,7 +117,9 @@ export function describeFeature(item, activityId) {
     uses: limited ? 1 : 0,
     limited,
     available,
-    riderMode: defaultRiderMode(item)
+    riderMode: defaultRiderMode(item),
+    // Sneak Attack planned for an attack that misses: on the next hit instead.
+    moveOnMiss: true
   };
 
   // Spells that need a slot: choose how they are paid for.
@@ -408,6 +411,7 @@ export async function spendFeatures(actor, features=[]) {
       deltas,
       refunded: false,
       riderMode: feature.riderMode ?? null,
+      moveOnMiss: !!feature.moveOnMiss,
       slot: feature.slot ?? null,
       scaling: feature.scaling ?? 0,
       startConcentration,
@@ -464,6 +468,7 @@ export function featuresContext(state) {
   return {
     list: state.list.map((f, index) => ({
       ...f, index,
+      hasOptions: !!(f.castOptions?.length || (f.concentration && f.slot && (f.slot !== "none")) || f.riderMode),
       max: maxUses(f),
       casts: f.castOptions?.map(o => ({
         value: o.value, label: o.label, selected: o.value === f.slot,

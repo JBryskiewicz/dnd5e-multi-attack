@@ -19,11 +19,13 @@ import { spellCount, spellRule } from "./spell-rules.mjs";
  * @property {string} activity     Main attack activity id.
  * @property {number} count        Number of main attacks.
  * @property {{ id: string, activity: string, count: number, mode: string }[]} extras
- * @property {{ id: string, activity: string|null, uses: number, riderMode: string|null }[]} features
+ * @property {{ id: string, activity: string|null, uses: number, riderMode: string|null, moveOnMiss?: boolean }[]} features
  * @property {number[]} [order]      Order of the attacks when it is not the default one: per attack, 0 for the main
  *                                   item or 1 + the position of an additional attack.
  * @property {boolean} [keepModes]   Does the template save advantage / disadvantage per attack?
  * @property {number[]} [modes]      With `keepModes`: per attack, in order, 1 advantage, -1 disadvantage, 0 normal.
+ * @property {string[][]} [riders]   With `keepModes`: per attack, in order, ids of the features whose extra damage is
+ *                                   planned for it.
  */
 
 const FLAG = "templates";
@@ -166,11 +168,13 @@ export async function createTemplateMacro(actor, template) {
  */
 export function signature(config) {
   const modes = config.keepModes ? (config.modes ?? []).map(m => Math.sign(Number(m) || 0)) : [];
+  const riders = config.keepModes ? (config.riders ?? []).map(r => [...(r ?? [])].sort()) : [];
   return JSON.stringify([
-    config.order ?? [], modes.some(m => m) ? modes : [],
+    config.order ?? [], modes.some(m => m) ? modes : [], riders.some(r => r.length) ? riders : [],
     config.item, config.activity, Number(config.count) || 0,
     (config.extras ?? []).map(e => [e.id, e.activity, Number(e.count) || 0, e.mode || ""]),
-    (config.features ?? []).map(f => [f.id, f.activity ?? null, Number(f.uses) || 0, f.riderMode ?? null])
+    (config.features ?? []).map(f => [f.id, f.activity ?? null, Number(f.uses) || 0, f.riderMode ?? null,
+      f.riderMode ? (f.moveOnMiss !== false) : null])
   ]);
 }
 
@@ -251,6 +255,7 @@ export function templateFeatures(actor, template) {
       feature.uses = Math.clamp(Number(saved.uses) || 1, 1, feature.available ?? Infinity);
     }
     if ( feature.riderMode && saved.riderMode ) feature.riderMode = saved.riderMode;
+    if ( saved.moveOnMiss !== undefined ) feature.moveOnMiss = !!saved.moveOnMiss;
     list.push(feature);
   }
   return list;
@@ -409,7 +414,10 @@ export function wireTemplates(app, state) {
             template = { id: foundry.utils.randomID(), name, ...current };
           }
           // Roll modes per attack are saved when the attack configuration says so (its save button).
-          if ( !template.keepModes ) delete template.modes;
+          if ( !template.keepModes ) {
+            delete template.modes;
+            delete template.riders;
+          }
           if ( !(await saveTemplate(state.actor, template)) ) return;
           ui.notifications.info(loc("MULTIATTACK.Templates.Saved", { name: template.name }));
           state.loaded = template.id;
