@@ -1000,6 +1000,9 @@ export function createMessageDataClass() {
           if ( evaluation.manual ) tooltip.push(loc("MULTIATTACK.Card.Override"));
         }
         if ( canManage && !voided ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
+        // Shift + click pans to the target (#wireTargetHover).
+        const shown = target ?? ((this.targets.length === 1) ? this.targets[0] : null);
+        if ( shown && !voided && !isPrivate ) tooltip.push(loc("MULTIATTACK.Card.ShowTarget"));
         if ( canEdit && voided ) tooltip.push(loc("MULTIATTACK.Card.RestoreHint"));
 
         const application = this.getRowApplication(index);
@@ -1201,6 +1204,59 @@ export function createMessageDataClass() {
       if ( !this.parent.isContentVisible ) return;
       const ContextMenu = submenuContextMenuClass();
       new ContextMenu(element, ".mam-row[data-row]", this.#getRowContextOptions(), { jQuery: false });
+      this.#wireTargetHover(element);
+    }
+
+    /**
+     * Hovering an attack row, or a target in the Targets list, highlights that target's token on the map (as dnd5e
+     * does for its own target lists); Shift + click pans and zooms onto it. Only where the card shows its targets.
+     * @param {HTMLElement} element
+     */
+    #wireTargetHover(element) {
+      if ( !this.targets.length || !element.querySelector("ul.targets") ) return;
+      const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
+      let highlighted = null;
+      const targetOf = el => {
+        if ( el.matches(".mam-row") ) {
+          const row = this.rows[Number(el.dataset.row)];
+          if ( !row || row.voided ) return null;
+          return this.targets[row.target ?? ((this.targets.length === 1) ? 0 : -1)] ?? null;
+        }
+        return this.targets[Array.prototype.indexOf.call(el.parentElement.children, el)] ?? null;
+      };
+      const tokenOf = el => {
+        const target = targetOf(el);
+        if ( !target ) return null;
+        const { token } = TargetsField.resolve({ actor: target.uuid, token: target.token });
+        return token?.isVisible ? token : null;
+      };
+      const hoverOut = event => {
+        highlighted?._onHoverOut(event);
+        highlighted = null;
+      };
+      for ( const el of element.querySelectorAll(".mam-row[data-row], ul.targets > li") ) {
+        if ( el.dataset.mamHover ) continue;
+        el.dataset.mamHover = "true";
+        el.addEventListener("pointerenter", event => {
+          const token = tokenOf(el);
+          if ( !token || token.controlled ) return;
+          hoverOut(event);
+          token._onHoverIn(event, { hoverOutOthers: true });
+          highlighted = token;
+        });
+        el.addEventListener("pointerleave", hoverOut);
+        // Capture: Shift + click anywhere on the row never reaches its own buttons (hit / miss, damage, apply...).
+        el.addEventListener("click", event => {
+          if ( !event.shiftKey ) return;
+          const token = tokenOf(el);
+          if ( !token ) return;
+          event.preventDefault();
+          event.stopPropagation();
+          // Closer in, never further out than the current view.
+          const scale = Math.max(canvas.stage.scale.x, 1.5);
+          canvas.animatePan({ x: token.center.x, y: token.center.y, scale, duration: 250 });
+        }, { capture: true });
+      }
     }
 
     /**

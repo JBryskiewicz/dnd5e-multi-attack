@@ -17,6 +17,7 @@
   "MULTIATTACK.Card.Override": "(set manually)",
   "MULTIATTACK.Card.NoDamage": "—",
   "MULTIATTACK.Card.ToggleHit": "Click: toggle hit / miss",
+  "MULTIATTACK.Card.ShowTarget": "Shift + click: show target",
   "MULTIATTACK.Card.ToggleCritical": "Toggle critical damage",
   "MULTIATTACK.Card.ApplyRow": "Apply this damage to selected tokens",
   "MULTIATTACK.Card.RollMode": "Roll mode for all attacks",
