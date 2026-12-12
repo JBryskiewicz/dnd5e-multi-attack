@@ -29,7 +29,7 @@
   color: var(--color-text-secondary);
   user-select: none;
 }
-.message .mam-row .mam-index[data-action] { cursor: pointer; }
+.message .mam-row .mam-index:is([data-action], [data-mam-rsr="hit"]) { cursor: pointer; }
 .message .mam-row.hit .mam-index {
   border-color: var(--color-level-success-border, var(--color-level-success));
   color: var(--color-level-success);
@@ -1037,4 +1037,106 @@ body.mam-rsr-styling .mam-wide-checks .rsr-wide-action > span {
   opacity: 1;
   border-color: var(--dnd5e-color-gold, var(--color-border-highlight));
   color: var(--dnd5e-color-gold, inherit);
+}
+
+/* Attack marker tooltip (row number / crosshair), in dnd5e's tooltip frame: weapon, chips, what clicks do. */
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip {
+  min-inline-size: 180px;
+  max-inline-size: 300px;
+  padding: 6px 4px;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-tooltip-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 6px;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-tooltip-header h4 {
+  margin: 0;
+  border: none;
+  font-family: var(--dnd5e-font-roboto-slab, inherit);
+  font-size: var(--font-size-16);
+  font-weight: bold;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-tooltip-header > span {
+  flex: none;
+  font-size: var(--font-size-11);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-secondary);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  block-size: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--dnd5e-color-gold, var(--color-border));
+  border-radius: 9px;
+  font-size: var(--font-size-11);
+  line-height: 1;
+  white-space: nowrap;
+}
+/* Same box for every icon, so every chip has the same height. */
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chip > i {
+  inline-size: 1em;
+  font-size: 9px;
+  line-height: 1;
+  text-align: center;
+  opacity: 0.8;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chip.hit {
+  border-color: var(--color-level-success, #2e7d32);
+  color: var(--color-level-success, #4caf50);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chip.miss {
+  border-color: var(--color-level-error, #b71c1c);
+  color: var(--color-level-error, #e57373);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-chip.muted {
+  border-color: var(--color-border, rgba(127, 127, 127, 0.5));
+  color: var(--color-text-secondary);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-hints {
+  margin: 8px 0 0;
+  padding: 6px 0 0;
+  list-style: none;
+  border-block-start: 1px solid var(--color-border, rgba(127, 127, 127, 0.35));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--font-size-11);
+  color: var(--color-text-secondary);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-hints li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip .mam-keys {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-primary);
+}
+:is(#tooltip, .locked-tooltip).mam-attack-tooltip kbd {
+  padding: 0 4px;
+  border: 1px solid var(--color-border, rgba(127, 127, 127, 0.5));
+  border-block-end-width: 2px;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: var(--font-size-10, 10px);
+  line-height: 14px;
 }

@@ -6,6 +6,7 @@ import {
 import { submenuContextMenuClass } from "./context-menu.mjs";
 import { revertHpChanges } from "./hp-changes.mjs";
 import { dropPlan, resolvePlannedRiders, rollRiderDamage } from "./riders.mjs";
+import { TOOLTIP_CLASS, attackTooltipHtml, stateChip, targetChips, wireTargetLink } from "./attack-tooltip.mjs";
 
 /**
  * Build the chat message data model class. Created lazily (during init) because it extends a dnd5e class.
@@ -987,24 +988,6 @@ export function createMessageDataClass() {
         const showState = !isPrivate
           && (voided || reveal || evaluation.manual || roll?.isCritical || roll?.isFumble);
 
-        const tooltip = [loc("MULTIATTACK.Card.Index", { n: index + 1 })];
-        if ( target ) {
-          const showAC = game.user.isGM || (dnd5e.settings.attackRollVisibility === "all");
-          const name = foundry.utils.escapeHTML(target.name ?? "");
-          tooltip.push(showAC ? `${name} (${loc("DND5E.AC")} ${target.ac ?? "∞"})` : name);
-        }
-        if ( voided ) tooltip.push(loc("MULTIATTACK.Card.Voided"));
-        else if ( showState ) {
-          tooltip.push(evaluation.state === "unknown" ? loc("MULTIATTACK.Card.Unknown")
-            : loc(`MULTIATTACK.Card.${evaluation.hit ? "Hit" : "Miss"}`));
-          if ( evaluation.manual ) tooltip.push(loc("MULTIATTACK.Card.Override"));
-        }
-        if ( canManage && !voided ) tooltip.push(loc("MULTIATTACK.Card.ToggleHit"));
-        // Shift + click pans to the target (#wireTargetHover).
-        const shown = target ?? ((this.targets.length === 1) ? this.targets[0] : null);
-        if ( shown && !voided && !isPrivate ) tooltip.push(loc("MULTIATTACK.Card.ShowTarget"));
-        if ( canEdit && voided ) tooltip.push(loc("MULTIATTACK.Card.RestoreHint"));
-
         const application = this.getRowApplication(index);
         let applied = null;
         if ( application ) {
@@ -1033,7 +1016,21 @@ export function createMessageDataClass() {
 
         const rowSource = multiSource && !isPrivate ? (Number.isInteger(row.source) ? this.sources[row.source]
           : { name: item?.name, img: item?.img }) : null;
-        if ( rowSource ) tooltip.splice(1, 0, foundry.utils.escapeHTML(rowSource.name ?? ""));
+        // Marker tooltip, in dnd5e's tooltip style: weapon, target, AC, outcome, what clicks do.
+        const chips = target ? targetChips(target) : [];
+        const outcome = stateChip(voided ? "void" : (showState ? evaluation.state : null));
+        if ( outcome ) chips.push(outcome);
+        const shown = target ?? ((this.targets.length === 1) ? this.targets[0] : null);
+        const hints = [];
+        if ( canManage && !voided ) hints.push({ click: true, label: loc("MULTIATTACK.Tooltip.ToggleHit") });
+        if ( shown && !voided && !isPrivate ) {
+          hints.push({ click: true, shift: true, label: loc("MULTIATTACK.Tooltip.ShowTarget") });
+        }
+        if ( canEdit && voided ) hints.push({ label: loc("MULTIATTACK.Card.RestoreHint") });
+        const tooltip = attackTooltipHtml({
+          title: (Number.isInteger(row.source) && !isPrivate) ? this.sources[row.source]?.name : item?.name,
+          subtitle: loc("MULTIATTACK.Card.Index", { n: index + 1 }), chips, hints
+        });
 
         return {
           index,
@@ -1043,7 +1040,8 @@ export function createMessageDataClass() {
           blocked,
           voided,
           state: showState ? evaluation.state : "",
-          tooltip: tooltip.join("<br>"),
+          tooltip,
+          tooltipClass: TOOLTIP_CLASS,
           attack: roll ? await this.#renderAttack(roll, evaluation, { isPrivate, showState })
             : `<span class="mam-auto-hit">${loc("MULTIATTACK.Card.AutoHit")}</span>`,
           hasAttack: !!roll,
@@ -1157,21 +1155,12 @@ export function createMessageDataClass() {
     }
 
     /**
-     * Rider marker of a row: names and damage of the features added to it.
+     * Rider marker of a row: shown when features' extra damage is in it (the breakdown and the row's menu tell which).
      * @param {MultiAttackRow} row
-     * @returns {{ tooltip: string }|null}
+     * @returns {true|null}
      */
     #prepareRiders(row) {
-      const riders = this.getActiveRiders(row);
-      if ( !riders.length ) return null;
-      const crit = this.isRowCritical(row);
-      const lines = riders.map(rider => {
-        const rolls = this.getDamageRolls({ ...row, damage: [], critDamage: [], riders: [rider] });
-        const total = rolls.reduce((t, r) => t + Math.max(0, r.total), 0);
-        const name = foundry.utils.escapeHTML(this.features[rider.feature].name ?? "");
-        return `${name} +${total}`;
-      });
-      return { tooltip: [loc(crit ? "MULTIATTACK.Card.RidersCrit" : "MULTIATTACK.Card.Riders"), ...lines].join("<br>") };
+      return this.getActiveRiders(row).length ? true : null;
     }
 
     /**
@@ -1214,49 +1203,12 @@ export function createMessageDataClass() {
      */
     #wireTargetHover(element) {
       if ( !this.targets.length || !element.querySelector("ul.targets") ) return;
-      const { TargetsField } = dnd5e.dataModels.chatMessage.fields;
-      let highlighted = null;
-      const targetOf = el => {
-        if ( el.matches(".mam-row") ) {
-          const row = this.rows[Number(el.dataset.row)];
-          if ( !row || row.voided ) return null;
-          return this.targets[row.target ?? ((this.targets.length === 1) ? 0 : -1)] ?? null;
-        }
-        return this.targets[Array.prototype.indexOf.call(el.parentElement.children, el)] ?? null;
-      };
-      const tokenOf = el => {
-        const target = targetOf(el);
-        if ( !target ) return null;
-        const { token } = TargetsField.resolve({ actor: target.uuid, token: target.token });
-        return token?.isVisible ? token : null;
-      };
-      const hoverOut = event => {
-        highlighted?._onHoverOut(event);
-        highlighted = null;
-      };
-      for ( const el of element.querySelectorAll(".mam-row[data-row], ul.targets > li") ) {
-        if ( el.dataset.mamHover ) continue;
-        el.dataset.mamHover = "true";
-        el.addEventListener("pointerenter", event => {
-          const token = tokenOf(el);
-          if ( !token || token.controlled ) return;
-          hoverOut(event);
-          token._onHoverIn(event, { hoverOutOthers: true });
-          highlighted = token;
-        });
-        el.addEventListener("pointerleave", hoverOut);
-        // Capture: Shift + click anywhere on the row never reaches its own buttons (hit / miss, damage, apply...).
-        el.addEventListener("click", event => {
-          if ( !event.shiftKey ) return;
-          const token = tokenOf(el);
-          if ( !token ) return;
-          event.preventDefault();
-          event.stopPropagation();
-          // Closer in, never further out than the current view.
-          const scale = Math.max(canvas.stage.scale.x, 1.5);
-          canvas.animatePan({ x: token.center.x, y: token.center.y, scale, duration: 250 });
-        }, { capture: true });
-      }
+      for ( const el of element.querySelectorAll(".mam-row[data-row]") ) wireTargetLink(el, () => {
+        const row = this.rows[Number(el.dataset.row)];
+        if ( !row || row.voided ) return null;
+        return this.targets[row.target ?? ((this.targets.length === 1) ? 0 : -1)] ?? null;
+      });
+      element.querySelectorAll("ul.targets > li").forEach((el, i) => wireTargetLink(el, () => this.targets[i] ?? null));
     }
 
     /**

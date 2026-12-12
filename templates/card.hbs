@@ -113,7 +113,8 @@
     {{#each attacks}}
     <section class="icon-row mam-row {{ state }} {{ advantage }} {{#if applied}}applied{{/if}}" data-row="{{ index }}">
         <span class="mam-index" {{#if @root.canManage}}data-action="mamToggleHit"{{/if}}
-              data-tooltip="{{ tooltip }}">{{ n }}</span>
+              data-tooltip-html="{{ tooltip }}" data-tooltip-class="{{ tooltipClass }}"
+              data-tooltip-direction="LEFT">{{ n }}</span>
         {{#if source}}
         <img class="mam-row-source" src="{{ source.img }}" alt="{{ source.name }}" data-tooltip="{{ source.name }}">
         {{/if}}
@@ -129,7 +130,7 @@
         <div class="mam-cell mam-damage">
             {{#if damage}}
             <button type="button" class="dice-roll {{#if damage.critical}}critical{{/if}} {{#if riders}}mam-has-riders{{/if}}"
-                    {{ disabled damage.isPrivate }} {{#if riders}}data-tooltip="{{ riders.tooltip }}"{{/if}}>
+                    {{ disabled damage.isPrivate }}>
                 {{#if damage.critical}}
                 <span class="icons"><i class="fa-solid fa-burst" inert></i></span>
                 {{/if}}

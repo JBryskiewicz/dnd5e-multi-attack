@@ -1,6 +1,7 @@
 {{!-- An RSReforged attack as a Multi Attack row: marker | to hit | damage | crit | apply (rsr-style.mjs) --}}
 <section class="icon-row mam-row mam-rsr-row {{ state }} {{ advantage }}">
-    <span class="mam-index" {{#if tooltip}}data-tooltip="{{ tooltip }}"{{/if}}><i class="fa-solid fa-crosshairs" inert></i></span>
+    <span class="mam-index" {{#if canToggle}}data-mam-rsr="hit" data-next="{{ nextHit }}"{{/if}} data-tooltip-html="{{ tooltip }}" data-tooltip-class="{{ tooltipClass }}"
+          data-tooltip-direction="LEFT"><i class="fa-solid fa-crosshairs" inert></i></span>
 
     <div class="mam-cell mam-attack">
         {{{ attack }}}

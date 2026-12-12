@@ -1,5 +1,6 @@
 import { MODULE_ID, TEMPLATES, loc, setting } from "./constants.mjs";
 import { submenuContextMenuClass } from "./context-menu.mjs";
+import { TOOLTIP_CLASS, attackTooltipHtml, stateChip, targetChips, wireTargetLink } from "./attack-tooltip.mjs";
 
 /**
  * Multi Attack styling for RSReforged's chat cards (optional: RSReforged is a recommended module, never required).
@@ -242,11 +243,12 @@ async function transformAttack(combined, message) {
   attackSection.classList.add(HIDDEN_CLASS);
   damageSection?.classList.add(HIDDEN_CLASS);
   const html = await foundry.applications.handlebars.renderTemplate(TEMPLATES.rsrRow,
-    await rowContext({ attackMessage, roll, attackSection, damageMessage, damageSection }));
+    await rowContext({ message, attackMessage, roll, attackSection, damageMessage, damageSection, item: message.getAssociatedItem?.() }));
   const wrapper = document.createElement("div");
   wrapper.className = `mam-rows ${ROW_CLASS}`;
   wrapper.innerHTML = html;
   attackSection.before(wrapper);
+  addTargets(wrapper, attackMessage);
 
   // RSReforged's dnd5e damage tray (its "Damage Apply UI" setting): keep it, under the row. It finds its damage
   // through the closest data-message-id.
@@ -263,8 +265,43 @@ async function transformAttack(combined, message) {
   for ( const popover of wrapper.querySelectorAll(".roll-breakdown[popover]") ) {
     popover.previousElementSibling.popoverTargetElement = popover;
   }
-  wireRow(wrapper, { attackSection, damageSection });
+  wireRow(wrapper, { attackSection, damageSection, message });
   return true;
+}
+
+/**
+ * The attack's targets, as on a Multi Attack card (dnd5e's attack card has none once RSReforged styles it): a pill
+ * per target. Hovering one, or the row when there is one target, highlights its token; Shift + click shows it.
+ * @param {HTMLElement} wrapper  The row's wrapper.
+ * @param {ChatMessage5e} attackMessage
+ */
+function addTargets(wrapper, attackMessage) {
+  const targets = attackMessage.system?.targets ?? [];
+  if ( !targets.length || !attackMessage.isContentVisible ) return;
+  const showAC = game.user.isGM || (game.settings.get("dnd5e", "attackRollVisibility") === "all");
+  const section = document.createElement("section");
+  section.className = "icon-row mam-rsr-targets";
+  const icon = document.createElement("i");
+  icon.className = "fa-fw fa-solid fa-bullseye";
+  icon.setAttribute("aria-label", loc("MULTIATTACK.Card.Targets"));
+  const list = document.createElement("ul");
+  list.className = "unlist targets pills";
+  targets.forEach((target, i) => {
+    const li = document.createElement("li");
+    const pill = document.createElement("target-pill");
+    if ( showAC ) pill.dataset.value = (target.ac === null) ? "∞" : String(target.ac);
+    const label = document.createElement("label");
+    label.textContent = target.name ?? "";
+    const datalist = document.createElement("datalist");
+    datalist.append(new Option(target.name ?? "", target.token ?? ""));
+    pill.append(label, datalist);
+    li.append(pill);
+    list.append(li);
+    wireTargetLink(li, () => targets[i]);
+  });
+  section.append(icon, list);
+  wrapper.before(section);
+  if ( targets.length === 1 ) wireTargetLink(wrapper.querySelector(".mam-row"), () => targets[0]);
 }
 
 /**
@@ -272,7 +309,7 @@ async function transformAttack(combined, message) {
  * @param {object} data
  * @returns {Promise<object>}
  */
-async function rowContext({ attackMessage, roll, attackSection, damageMessage, damageSection }) {
+async function rowContext({ message, attackMessage, roll, attackSection, damageMessage, damageSection, item }) {
   const ADV = CONFIG.Dice.D20Roll.ADV_MODE;
   const isPrivate = !attackMessage.isContentVisible;
   // RSReforged's "Hide NPC Roll Results": its masked roll shows "… + hidden" as the formula.
@@ -291,18 +328,23 @@ async function rowContext({ attackMessage, roll, attackSection, damageMessage, d
     }
     else state = "unknown";
   }
+  // The GM's hit / miss override (clicking the marker, as on a Multi Attack row), stored on the card.
+  const auto = state;
+  const override = message?.getFlag(MODULE_ID, "hit");
+  const manual = !!state && ["hit", "miss"].includes(override);
+  if ( manual ) state = override;
+  const canToggle = game.user.isGM && !isPrivate && !masked;
 
-  const tooltip = [];
-  if ( targets.length ) {
-    const showAC = game.user.isGM || (game.settings.get("dnd5e", "attackRollVisibility") === "all");
-    tooltip.push(targets.map(t => {
-      const name = foundry.utils.escapeHTML(t.name ?? "");
-      return showAC ? `${name} (${loc("DND5E.AC")} ${t.ac ?? "∞"})` : name;
-    }).join(", "));
+  // Marker tooltip, in dnd5e's tooltip style (as on the Multi Attack card's rows).
+  const chips = targets.flatMap(t => targetChips(t));
+  const outcome = stateChip(state, { unknown: targets.length ? "MULTIATTACK.Rsr.SeveralTargets" : "MULTIATTACK.Card.Unknown" });
+  if ( outcome ) chips.push(outcome);
+  const hints = [];
+  if ( canToggle ) hints.push({ click: true, label: loc("MULTIATTACK.Tooltip.ToggleHit") });
+  if ( (targets.length === 1) && !isPrivate ) {
+    hints.push({ click: true, shift: true, label: loc("MULTIATTACK.Tooltip.ShowTarget") });
   }
-  if ( state === "hit" ) tooltip.push(loc("MULTIATTACK.Card.Hit"));
-  else if ( state === "miss" ) tooltip.push(loc("MULTIATTACK.Card.Miss"));
-  else if ( state === "unknown" ) tooltip.push(loc(targets.length ? "MULTIATTACK.Rsr.SeveralTargets" : "MULTIATTACK.Card.Unknown"));
+  const tooltip = attackTooltipHtml({ title: item?.name ?? "", subtitle: loc("MULTIATTACK.Tooltip.Attack"), chips, hints });
 
   // To hit: dnd5e's compact roll, with the hit / miss mark.
   const rollContext = await roll._prepareChatRenderContext({
@@ -346,7 +388,14 @@ async function rowContext({ attackMessage, roll, attackSection, damageMessage, d
   const applyButton = damageSection?.querySelector('.rsr-damage-buttons-xl [data-action="rsr-apply-damage"][data-multiplier="1"], .rsr-damage-buttons [data-action="rsr-apply-damage"][data-multiplier="1"]');
   return {
     state, advantage, attack, damage,
-    tooltip: tooltip.join("<br>"),
+    tooltip,
+    tooltipClass: TOOLTIP_CLASS,
+    canToggle,
+    // What the next click sets: the other outcome; back to the automatic one clears the override.
+    nextHit: (() => {
+      const next = (state === "miss") ? "hit" : "miss";
+      return (next === ((auto === "miss") ? "miss" : "hit")) ? "" : next;
+    })(),
     miss: state === "miss",
     crit: damage ? { pressed: damage.critical, available: !!critButton && !damage.critical } : null,
     // Damage application is the GM's job, as on the Multi Attack card.
@@ -384,7 +433,7 @@ function forward(target, event) {
  * @param {HTMLElement} wrapper
  * @param {object} sections
  */
-function wireRow(wrapper, { attackSection, damageSection }) {
+function wireRow(wrapper, { attackSection, damageSection, message }) {
   const retro = state => attackSection.querySelector(`.rsr-overlay-multiroll [data-action="rsr-retro"][data-state="${state}"]`);
   const crit = () => damageSection?.querySelector('.rsr-overlay-crit [data-action="rsr-retro"]');
   const applyButtons = () => [...(damageSection?.querySelectorAll(
@@ -392,6 +441,16 @@ function wireRow(wrapper, { attackSection, damageSection }) {
   const apply = multiplier => applyButtons().find(b => (multiplier === "temp")
     ? (b.dataset.action === "rsr-apply-temp") : ((b.dataset.action === "rsr-apply-damage") && (Number(b.dataset.multiplier) === multiplier)));
   const bonus = type => (type === "attack" ? attackSection : damageSection)?.querySelector(".rsr-addon-bonus-btn");
+
+  // GM: toggle hit / miss (Shift + click is the target's, see attack-tooltip.mjs).
+  wrapper.querySelector('[data-mam-rsr="hit"]')?.addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if ( !game.user.isGM || !message ) return;
+    const next = event.currentTarget.dataset.next;
+    if ( next ) message.setFlag(MODULE_ID, "hit", next);
+    else message.unsetFlag(MODULE_ID, "hit");
+  });
 
   wrapper.querySelector('[data-mam-rsr="crit"]')?.addEventListener("click", event => {
     event.preventDefault();
