@@ -303,21 +303,25 @@ function buildRow(slot, index, source, targets, features, counts) {
   img.alt = "";
   img.draggable = false;
 
+  // First line: the weapon's name; its attack mode in the tooltip of an info icon, in its own column right before the
+  // roll mode buttons so the icons of all rows line up.
   const name = document.createElement("span");
   name.className = "mam-config-name";
-  name.textContent = source?.name ?? "";
-
-  // Second line: the attack mode on the left, the target on the right (a select when there are several).
-  const meta = document.createElement("div");
-  meta.className = "mam-config-meta";
+  const label = document.createElement("span");
+  label.textContent = source?.name ?? "";
+  name.append(label);
+  let info = null;
   if ( source?.mode ) {
-    const mode = document.createElement("span");
-    mode.className = "mam-config-attack-mode";
-    mode.textContent = source.mode;
-    meta.append(mode);
+    info = document.createElement("i");
+    info.className = "fa-solid fa-circle-info mam-config-attack-mode";
+    info.dataset.tooltip = source.mode;
+    info.setAttribute("aria-label", source.mode);
   }
+
+  // Second line: the target on the left (a select when there are several), the extra damage on the right.
+  let target = null;
   if ( (targets.length > 1) || source?.targetName ) {
-    const target = document.createElement(targets.length > 1 ? "label" : "span");
+    target = document.createElement(targets.length > 1 ? "label" : "span");
     target.className = "mam-config-target";
     target.innerHTML = '<i class="fa-solid fa-crosshairs" inert></i>';
     if ( targets.length > 1 ) {
@@ -332,7 +336,6 @@ function buildRow(slot, index, source, targets, features, counts) {
       label.textContent = source.targetName;
       target.append(label);
     }
-    meta.append(target);
   }
 
   const toggle = (adv, icon, label) => {
@@ -347,15 +350,15 @@ function buildRow(slot, index, source, targets, features, counts) {
     return button;
   };
 
-  li.append(grip, n, img, name,
+  li.append(grip, n, img, name, ...(info ? [info] : []),
     toggle(1, "fa-angles-up", "MULTIATTACK.Context.Advantage"),
     toggle(-1, "fa-angles-down", "MULTIATTACK.Context.Disadvantage"));
-  if ( meta.childElementCount ) li.append(meta);
+  if ( target ) li.append(target);
   const riders = buildRiders(slot, features, counts);
   if ( riders ) li.append(riders);
-  if ( !meta.childElementCount && !riders ) li.classList.add("mam-config-plain");
-  // Extra damage sits under the roll mode buttons: the attack mode and target keep the rest of the line.
+  // Extra damage sits under the roll mode buttons: the target keeps the rest of the line.
   if ( riders ) li.classList.add("mam-config-has-riders");
+  if ( !target && !riders ) li.classList.add("mam-config-plain");
   return li;
 }
 

@@ -647,7 +647,8 @@ multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
 }
 .multi-attack-dialog .mam-config-row {
   display: grid;
-  grid-template-columns: auto 1.2em 28px minmax(0, 1fr) auto auto;
+  /* grip, number, icon, name, attack mode info (always reserved, so rows line up), advantage, disadvantage */
+  grid-template-columns: auto 1.2em 28px minmax(0, 1fr) 12px auto auto;
   column-gap: 6px;
   row-gap: 4px;
   align-items: center;
@@ -668,8 +669,9 @@ multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
 .multi-attack-dialog .mam-config-n { grid-column: 2; }
 .multi-attack-dialog .mam-config-row > img { grid-column: 3; }
 .multi-attack-dialog .mam-config-name { grid-column: 4; grid-row: 1; }
-.multi-attack-dialog .mam-config-mode.adv { grid-column: 5; grid-row: 1; }
-.multi-attack-dialog .mam-config-mode.dis { grid-column: 6; grid-row: 1; }
+.multi-attack-dialog .mam-config-attack-mode { grid-column: 5; grid-row: 1; justify-self: center; }
+.multi-attack-dialog .mam-config-mode.adv { grid-column: 6; grid-row: 1; }
+.multi-attack-dialog .mam-config-mode.dis { grid-column: 7; grid-row: 1; }
 .multi-attack-dialog .mam-config-grip { opacity: 0.45; font-size: var(--font-size-11); }
 .multi-attack-dialog .mam-config-n {
   text-align: center;
@@ -685,37 +687,38 @@ multi-attack-rsr-damage-application .multiplier-button > span:has(> i) {
   object-fit: contain;
 }
 .multi-attack-dialog .mam-config-name {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
   font-weight: bold;
+}
+.multi-attack-dialog .mam-config-name > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Second line: attack mode on the left, target on the right. */
-.multi-attack-dialog .mam-config-meta {
+/* Attack mode (One-Handed, Offhand...) in the tooltip of a small info icon before the roll mode buttons. */
+.multi-attack-dialog .mam-config-attack-mode {
+  flex: none;
+  font-size: var(--font-size-11);
+  font-weight: normal;
+  opacity: 0.55;
+  cursor: help;
+}
+.multi-attack-dialog .mam-config-attack-mode:hover { opacity: 1; }
+/* Second line: target on the left, extra damage on the right. */
+.multi-attack-dialog .mam-config-target {
   grid-column: 4 / -1;
   grid-row: 2;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  overflow: hidden;
   min-inline-size: 0;
+  display: flex;
   font-size: var(--font-size-11);
   line-height: 18px;
   color: var(--color-text-secondary, inherit);
-}
-.multi-attack-dialog .mam-config-attack-mode {
-  flex: none;
-  white-space: nowrap;
-}
-.multi-attack-dialog .mam-config-target {
-  flex: 0 1 auto;
-  overflow: hidden;
-  min-inline-size: 0;
-  margin-inline-start: auto;
-  display: flex;
   align-items: center;
   gap: 4px;
   font-weight: normal;
-  color: inherit;
 }
 .multi-attack-dialog .mam-config-target > i { flex: none; font-size: 0.9em; opacity: 0.7; }
 .multi-attack-dialog .mam-config-target > span {
@@ -940,14 +943,14 @@ body.mam-rsr-styling .mam-wide-checks .rsr-wide-action > span {
 
 /* Attack configuration: extra damage planned per attack (one icon per damage feature). */
 .multi-attack-dialog .mam-config-riders {
-  grid-column: 5 / -1;
+  grid-column: 6 / -1;
   grid-row: 2;
   justify-self: end;
   display: flex;
   justify-content: flex-end;
   gap: 4px;
 }
-.multi-attack-dialog .mam-config-row.mam-config-has-riders .mam-config-meta { grid-column: 4; }
+.multi-attack-dialog .mam-config-row.mam-config-has-riders > .mam-config-target { grid-column: 4 / 6; }
 .multi-attack-dialog button.mam-config-rider {
   flex: 0 0 22px;
   inline-size: 22px;
